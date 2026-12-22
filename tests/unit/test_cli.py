@@ -485,6 +485,20 @@ class CliParserTests(unittest.TestCase):
                 _model_load_safety(SimpleNamespace(size_bytes=1), "all")
         preflight.assert_not_called()
 
+    def test_model_load_compares_the_estimate_with_the_verified_cgroup_maximum(self):
+        with (
+            patch(
+                "plag_in.cli.verify_chat_cgroup",
+                return_value={"memory.high": 4, "memory.max": 5, "memory.swap.max": 1},
+            ),
+            patch(
+                "plag_in.cli.resource_preflight",
+                return_value={"status": "pass", "failures": []},
+            ) as preflight,
+        ):
+            _model_load_safety(SimpleNamespace(size_bytes=1), "0")
+        preflight.assert_called_once_with(1, "0", memory_max_bytes=5)
+
     def test_model_load_refuses_failed_resource_preflight(self):
         with (
             patch(

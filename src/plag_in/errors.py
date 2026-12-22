@@ -100,6 +100,13 @@ class ReceiptNotFoundError(PlagInError):
     http_status = 404
 
 
+class ReceiptStoreNotFoundError(PlagInError):
+    """A command that only reads was pointed at a place without a receipt store."""
+
+    error_type = "receipt_store_not_found"
+    http_status = 404
+
+
 class InvalidRequestError(PlagInError):
     error_type = "invalid_request"
     http_status = 400

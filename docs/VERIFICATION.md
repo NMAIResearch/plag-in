@@ -1,10 +1,12 @@
 # Verification boundary
 
-Purpose: state what has and has not been established for PLAG IN `0.1.0a2`.
+Purpose: state what has and has not been established for PLAG IN `0.1.0a4`.
+
+The suite result is for `0.1.0a4`. The model matrix, the protocol and client results and the receipt recheck below were recorded for `0.1.0a2`, on 2026-08-29 or before. They have not been repeated since.
 
 ## Public source suite
 
-The declared suite passed 791 of 791 tests, N = 791, on 2026-08-29.
+The declared suite passed 808 of 808 tests, N = 808, on 2026-12-22. For `0.1.0a2` it passed 791 of 791 on 2026-08-29.
 
 It covers configuration validation, identity binding, path containment, compatibility derivation, bounded GGUF parsing, receipt integrity, receipt-store generations, API authentication, body and generation bounds, setup controls, resource-policy paths, embedded-adapter fixtures and failure cleanup.
 

@@ -15,13 +15,15 @@ they agree, which is what the agreement test below asserts.
 import hashlib
 import hmac
 import json
+import os
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-from plag_in.errors import ReceiptChainError
+from plag_in.cli import _is_absent
+from plag_in.errors import ReceiptChainError, ReceiptPersistenceError
 from plag_in.identity import RUNTIME_SOURCE_SCOPE
 from plag_in.receipts import Receipt, ReceiptStore
 
@@ -150,6 +152,85 @@ class ProductVerificationPathTests(unittest.TestCase):
         self.store.path.write_bytes(self.store.path.read_bytes().rstrip(b"\n"))
         self.assertFalse(self.command_says_valid())
         self.assertEqual(self.run_reference().returncode, 1)
+
+    def test_an_invalid_store_exits_non_zero_only_when_that_is_requested(self):
+        """External review of 0.1.0a3, F03: the verdict is the JSON field.
+
+        The exit status stays 0 by default, which earlier callers and tests
+        rely on, and `--fail-on-invalid` turns an invalid verdict into status 1
+        for automation that reads only the status.
+        """
+        self.store.path.write_bytes(self.store.path.read_bytes() + b"\n")
+        self.assertEqual(self.run_reference().returncode, 1)
+        for flag, field in (
+            ("--check-chain", "integrity_valid"),
+            ("--check-conformance", "conformance_valid"),
+        ):
+            with self.subTest(flag=flag):
+                default = self.run_command(flag)
+                self.assertEqual(default.returncode, 0, default.stderr)
+                self.assertIs(json.loads(default.stdout)[field], False)
+                strict = self.run_command(flag, "--fail-on-invalid")
+                self.assertEqual(strict.returncode, 1, strict.stderr)
+                self.assertIs(json.loads(strict.stdout)[field], False)
+
+    def test_a_clean_store_exits_zero_when_a_failure_status_is_requested(self):
+        for flag, field in (
+            ("--check-chain", "integrity_valid"),
+            ("--check-conformance", "conformance_valid"),
+        ):
+            with self.subTest(flag=flag):
+                strict = self.run_command(flag, "--fail-on-invalid")
+                self.assertEqual(strict.returncode, 0, strict.stderr)
+                self.assertIs(json.loads(strict.stdout)[field], True)
+
+    def test_a_place_without_a_store_is_refused_and_left_as_it_was(self):
+        """A command that only reads must neither create a store nor call its absence valid."""
+        missing = self.state_dir / "missing" / "state"
+        empty = self.state_dir / "empty"
+        empty.mkdir()
+        for flags in (("--check-chain",), ("--check-conformance",), ("--request-id", "req-0")):
+            for place in (missing, empty):
+                with self.subTest(flags=flags, place=place.name):
+                    result = subprocess.run(
+                        [sys.executable, "-m", "plag_in", "receipt", *flags, "--state-dir", str(place)],
+                        capture_output=True, text=True, timeout=120,
+                    )
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertEqual(result.stdout, "")
+                    error = json.loads(result.stderr)["error"]
+                    self.assertEqual(error["type"], "receipt_store_not_found")
+                    self.assertFalse(missing.parent.exists())
+                    self.assertEqual(list(empty.iterdir()), [])
+
+    @unittest.skipIf(os.geteuid() == 0, "root can inspect every folder")
+    def test_a_place_that_cannot_be_inspected_is_not_called_empty(self):
+        self.state_dir.chmod(0)
+        try:
+            for flag in ("--check-chain", "--check-conformance"):
+                with self.subTest(flag=flag):
+                    result = self.run_command(flag)
+                    self.assertEqual(result.returncode, 1, result.stdout)
+                    self.assertNotIn("Traceback", result.stderr)
+                    self.assertNotEqual(json.loads(result.stderr)["error"]["type"], "receipt_store_not_found")
+            with self.assertRaises(ReceiptPersistenceError):
+                _is_absent(self.store.path)
+        finally:
+            self.state_dir.chmod(0o700)
+        self.assertFalse(_is_absent(self.store.path))
+        self.assertTrue(_is_absent(self.state_dir / "nothing"))
+        self.assertTrue(_is_absent(self.store.path / "below a file"))
+
+    def test_a_store_with_a_missing_log_is_still_assessed_not_called_absent(self):
+        self.store.path.unlink()
+        for flag, field in (
+            ("--check-chain", "integrity_valid"),
+            ("--check-conformance", "conformance_valid"),
+        ):
+            with self.subTest(flag=flag):
+                result = self.run_command(flag)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIs(json.loads(result.stdout)[field], False)
 
     def test_the_command_does_not_alter_the_store(self):
         self.store.path.write_bytes(self.store.path.read_bytes() + b"\n")

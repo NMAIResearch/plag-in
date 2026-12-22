@@ -31,6 +31,14 @@ def doctor_report(config_path: Path | None = None) -> dict:
         "inspection": {
             "network_action": "none",
             "filesystem_changes": "none",
+            # The scope of the line above: PLAG IN writes no configuration or
+            # state during inspection. The interpreter running it may still
+            # write bytecode caches beside the modules it imports, which this
+            # report does not observe.
+            "filesystem_changes_scope": "plag_in_configuration_and_state",
+            "interpreter_bytecode_cache": (
+                "writes_disabled" if sys.dont_write_bytecode else "unassessed"
+            ),
             "model_started": False,
         },
         "platform": {
@@ -129,7 +137,8 @@ def render_doctor(report: dict) -> str:
         "",
         "Inspection effect",
         "  Network action: none",
-        "  Filesystem changes: none",
+        "  Filesystem changes by PLAG IN (configuration and state): none",
+        f"  Interpreter bytecode cache: {report['inspection']['interpreter_bytecode_cache']}",
         "  Model started: no",
         "",
         "Platform",

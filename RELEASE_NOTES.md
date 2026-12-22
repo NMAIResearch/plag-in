@@ -1,3 +1,22 @@
+# PLAG IN 0.1.0a4
+
+## Changes
+
+An [outside review of 0.1.0a3 on Crossreview](https://github.com/NMAIResearch/crossreview/issues/3) found three faults, F01 to F03. This version mends them, and two more that we found while checking the review.
+
+- F01: `doctor` now says what its `filesystem_changes` line covers, which is PLAG IN's own configuration and state. A new field, `interpreter_bytecode_cache`, says whether the Python interpreter was kept from writing bytecode caches.
+- F02: before a model loads, its estimated memory is compared with the limit that applies to the process. Until now it was compared with the fixed 12 GiB ceiling only.
+- A smaller memory limit on a cgroup above the process's own is now seen as well.
+- F03: `receipt --check-chain` and `receipt --check-conformance` take `--fail-on-invalid`, which turns an invalid result into exit status 1. Without it the status stays 0, and the JSON field holds the result.
+- Where no receipt store exists, the two checks and a lookup by request identifier now create nothing, print a typed error and exit with status 1. Until now `--check-chain` created an empty store there and reported it as intact.
+- `SECURITY.md` and `docs/VERIFICATION.md` name the current version. They still named 0.1.0a2.
+
+## Verification boundary
+
+The suite passed 808 of 808 tests, N = 808, on 2026-12-22. Each mend has a test that fails on the 0.1.0a3 source. All of this is synthetic: no model was loaded and no real memory limit was set. Limits above a container's root cannot be read from inside it. The live results and all material limits below remain specific to 0.1.0a2.
+
+---
+
 # PLAG IN 0.1.0a3
 
 ## Changes

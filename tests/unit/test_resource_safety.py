@@ -8,6 +8,7 @@ from plag_in.resource_safety import (
     GIB,
     evaluate_model_admission,
     resource_preflight,
+    _smallest_hard_limit,
     verify_chat_cgroup,
 )
 
@@ -189,6 +190,93 @@ class ModelAdmissionEvaluationTests(unittest.TestCase):
         self.assertTrue(
             any("cgroup memory maximum" in item for item in record["failures"])
         )
+
+    def test_a_working_set_beyond_a_tighter_verified_maximum_is_refused(self):
+        # The verified hard limit, not the declared ceiling, bounds the estimate:
+        # 2 GiB of model is a 6 GiB estimate, above a 5 GiB memory.max.
+        with tempfile.TemporaryDirectory() as tmp:
+            record = self._evaluate(Path(tmp), size=2 * GIB, memory_max=5 * GIB)
+        self.assertEqual(record["cgroup"]["memory.max"], 5 * GIB)
+        self.assertEqual(record["outcome"], "resource_refused")
+        self.assertTrue(
+            any("cgroup memory maximum" in item for item in record["failures"])
+        )
+        self.assertEqual(record["preflight"]["cgroup_memory_max_bytes"], 5 * GIB)
+
+    def test_a_working_set_within_a_tighter_verified_maximum_is_admitted(self):
+        # 1 GiB of model is a 4 GiB estimate, inside the same 5 GiB memory.max.
+        with tempfile.TemporaryDirectory() as tmp:
+            record = self._evaluate(Path(tmp), size=1 * GIB, memory_max=5 * GIB)
+        self.assertEqual(record["outcome"], "admitted")
+        self.assertEqual(record["failures"], [])
+
+    def _evaluate_below(self, root: Path, parent_limit: str, *, size=2 * GIB, at_root=False):
+        """The declared limits on the process's own group, and `parent_limit` on a group above."""
+        above = root / "cgroup" if at_root else root / "cgroup" / "user.slice"
+        above.mkdir(parents=True)
+        (above / "memory.max").write_text(parent_limit, encoding="utf-8")
+        return self._evaluate(root, size=size)
+
+    def test_a_tighter_maximum_on_a_group_above_is_refused(self):
+        # The same 6 GiB estimate and 5 GiB limit, with the limit one level up,
+        # and then on the visible root, where a container shows its own limit.
+        for at_root in (False, True):
+            with self.subTest(at_root=at_root), tempfile.TemporaryDirectory() as tmp:
+                record = self._evaluate_below(Path(tmp), str(5 * GIB), at_root=at_root)
+                self.assertEqual(record["cgroup"]["memory.max"], 5 * GIB)
+                self.assertEqual(record["outcome"], "resource_refused")
+                self.assertTrue(
+                    any("cgroup memory maximum" in item for item in record["failures"])
+                )
+
+    def test_a_working_set_within_the_maximum_of_a_group_above_is_admitted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            record = self._evaluate_below(Path(tmp), str(5 * GIB), size=1 * GIB)
+        self.assertEqual(record["cgroup"]["memory.max"], 5 * GIB)
+        self.assertEqual(record["outcome"], "admitted")
+
+    def test_a_group_above_without_a_tighter_maximum_changes_nothing(self):
+        for limit in ("max", str(64 * GIB)):
+            with self.subTest(limit=limit), tempfile.TemporaryDirectory() as tmp:
+                record = self._evaluate_below(Path(tmp), limit)
+                self.assertEqual(record["cgroup"]["memory.max"], 12 * GIB)
+                self.assertEqual(record["outcome"], "admitted")
+
+    def test_a_maximum_above_that_cannot_be_read_is_unavailable_not_headroom(self):
+        def not_a_number(place):
+            place.write_text("not a number", encoding="utf-8")
+
+        def not_text(place):
+            place.write_bytes(b"\xff\xfe")
+
+        # Reading a directory raises OSError for every user, root included.
+        for put, words in ((not_a_number, "invalid"), (not_text, "unreadable"), (Path.mkdir, "unreadable")):
+            with self.subTest(case=put.__name__), tempfile.TemporaryDirectory() as tmp:
+                above = Path(tmp) / "cgroup" / "user.slice"
+                above.mkdir(parents=True)
+                put(above / "memory.max")
+                record = self._evaluate(Path(tmp))
+                self.assertEqual(record["outcome"], "measurement_unavailable")
+                self.assertEqual(record["unassessed"], ["chat_cgroup"])
+                self.assertIn(words, record["failures"][0])
+
+    def test_a_group_outside_the_hierarchy_ends_in_a_refusal_not_a_loop(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(ConfigurationError):
+                _smallest_hard_limit(Path(tmp) / "elsewhere", Path(tmp) / "cgroup", 12 * GIB)
+
+    def test_preflight_never_compares_against_more_than_the_declared_ceiling(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            meminfo, pressure = self._host_files(Path(tmp), 128, 0.0)
+            report = resource_preflight(
+                6 * GIB,
+                "0",
+                meminfo_path=meminfo,
+                pressure_path=pressure,
+                memory_max_bytes=64 * GIB,
+            )
+        self.assertEqual(report["status"], "fail")
+        self.assertEqual(report["cgroup_memory_max_bytes"], 12 * GIB)
 
     def test_an_unbounded_cgroup_is_unavailable_not_headroom(self):
         with tempfile.TemporaryDirectory() as tmp:

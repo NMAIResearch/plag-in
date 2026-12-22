@@ -1,6 +1,6 @@
 # Security policy
 
-PLAG IN `0.1.0a2` is an experimental source alpha. Do not use it for sensitive or production workloads.
+PLAG IN `0.1.0a4` is an experimental source alpha. Do not use it for sensitive or production workloads.
 
 ## Supported scope
 

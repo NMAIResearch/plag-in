@@ -72,8 +72,15 @@ def resource_preflight(
     meminfo_path: Path = Path("/proc/meminfo"),
     pressure_path: Path = Path("/proc/pressure/memory"),
     command_runner=subprocess.run,
+    memory_max_bytes: int = CHAT_MEMORY_MAX_BYTES,
 ) -> dict:
-    """Measure immediate host headroom without loading native code or model bytes."""
+    """Measure immediate host headroom without loading native code or model bytes.
+
+    `memory_max_bytes` is the hard limit `verify_chat_cgroup` read for this
+    process. The estimate is compared with it, never with a limit above the
+    declared ceiling.
+    """
+    memory_max_bytes = min(memory_max_bytes, CHAT_MEMORY_MAX_BYTES)
     try:
         memory = _key_values(meminfo_path)
         full_avg10 = _memory_full_avg10(pressure_path)
@@ -89,7 +96,7 @@ def resource_preflight(
         failures.append("available system RAM is below the model-load safety floor")
     if full_avg10 > MAX_MEMORY_FULL_AVG10:
         failures.append("recent full-memory pressure exceeds the safety threshold")
-    if estimated_working_set > CHAT_MEMORY_MAX_BYTES:
+    if estimated_working_set > memory_max_bytes:
         failures.append("estimated model working set exceeds the chat cgroup memory maximum")
 
     gpu = None
@@ -111,6 +118,7 @@ def resource_preflight(
         "available_ram_bytes": available,
         "required_available_ram_bytes": required_ram,
         "estimated_working_set_bytes": estimated_working_set,
+        "cgroup_memory_max_bytes": memory_max_bytes,
         "memory_full_avg10": full_avg10,
         "maximum_memory_full_avg10": MAX_MEMORY_FULL_AVG10,
         "gpu": gpu,
@@ -168,6 +176,7 @@ def evaluate_model_admission(
             meminfo_path=meminfo_path,
             pressure_path=pressure_path,
             command_runner=command_runner,
+            memory_max_bytes=record["cgroup"]["memory.max"],
         )
     except ConfigurationError as exc:
         record["outcome"] = "measurement_unavailable"
@@ -194,12 +203,46 @@ def _cgroup_file(name: str, *, proc_cgroup_path: Path, cgroup_root: Path) -> Pat
     return cgroup_root / unified / name
 
 
+def _smallest_hard_limit(group: Path, cgroup_root: Path, limit: int) -> int:
+    """The smallest `memory.max` from `group`, whose own limit is given, up to `cgroup_root`.
+
+    A group can use no more memory than any group above it allows. A level
+    without the file has no memory controller, as the root of the hierarchy
+    has none, and so sets no limit. A limit that is there and cannot be read
+    is never taken for headroom.
+    """
+    while group != cgroup_root:
+        if group.parent == group:
+            raise ConfigurationError("the chat cgroup is outside the visible hierarchy")
+        group = group.parent
+        try:
+            raw = (group / "memory.max").read_text(encoding="utf-8").strip()
+        except FileNotFoundError:
+            continue
+        except (OSError, UnicodeDecodeError) as exc:
+            raise ConfigurationError(
+                "a memory.max above the chat cgroup is unreadable"
+            ) from exc
+        if raw == "max":
+            continue
+        try:
+            limit = min(limit, int(raw))
+        except ValueError as exc:
+            raise ConfigurationError("a memory.max above the chat cgroup is invalid") from exc
+    return limit
+
+
 def verify_chat_cgroup(
     *,
     proc_cgroup_path: Path = Path("/proc/self/cgroup"),
     cgroup_root: Path = Path("/sys/fs/cgroup"),
 ) -> dict:
-    """Verify that systemd applied the declared hard memory and swap ceilings."""
+    """Verify that systemd applied the declared hard memory and swap ceilings.
+
+    The returned `memory.max` is the hard limit that applies: the process's own
+    group's, or a smaller one set on a group above it. Groups outside the
+    visible hierarchy, as above a container's root, cannot be read from here.
+    """
     values = {}
     for name in ("memory.high", "memory.max", "memory.swap.max"):
         path = _cgroup_file(name, proc_cgroup_path=proc_cgroup_path, cgroup_root=cgroup_root)
@@ -219,4 +262,8 @@ def verify_chat_cgroup(
         raise ConfigurationError("chat cgroup memory.max exceeds the declared safety ceiling")
     if values["memory.swap.max"] > CHAT_SWAP_MAX_BYTES:
         raise ConfigurationError("chat cgroup memory.swap.max exceeds the declared safety ceiling")
+    own_group = _cgroup_file(
+        "memory.max", proc_cgroup_path=proc_cgroup_path, cgroup_root=cgroup_root
+    ).parent
+    values["memory.max"] = _smallest_hard_limit(own_group, cgroup_root, values["memory.max"])
     return values

@@ -37,6 +37,8 @@ from plag_in.errors import (
     ModelIdentityMismatchError,
     PathContainmentError,
     PlagInError,
+    ReceiptPersistenceError,
+    ReceiptStoreNotFoundError,
 )
 from plag_in.gateway import BackendInfo, GatewayContext, GatewayServer
 from plag_in.gguf_metadata import UNASSESSED, read_gguf_metadata
@@ -805,7 +807,9 @@ def _prepare_receipt_state(
 
 def _model_load_safety(identity, gpu_layers: str) -> tuple[dict, dict]:
     cgroup = verify_chat_cgroup()
-    safety = resource_preflight(identity.size_bytes, gpu_layers)
+    safety = resource_preflight(
+        identity.size_bytes, gpu_layers, memory_max_bytes=cgroup["memory.max"]
+    )
     if safety["status"] != "pass":
         raise ConfigurationError(
             "host resource safety preflight failed; no model was started",
@@ -1713,6 +1717,19 @@ def cmd_verify(args: argparse.Namespace) -> dict:
     }
 
 
+def _is_absent(path: Path) -> bool:
+    """Whether nothing is at `path`. A place that cannot be inspected is not called empty."""
+    try:
+        os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return True
+    except OSError as exc:
+        raise ReceiptPersistenceError(
+            f"the receipt store cannot be inspected: {exc.strerror}", path=str(path)
+        ) from exc
+    return False
+
+
 def cmd_receipt(args: argparse.Namespace) -> dict:
     state = StateLayout(Path(args.state_dir))
 
@@ -1726,6 +1743,15 @@ def cmd_receipt(args: argparse.Namespace) -> dict:
     store_path = active.store
     key_path = active.hmac_key
     checkpoint_path = active.checkpoint
+
+    # Everything below only reads. Opening a `ReceiptStore` creates one where
+    # there is none, so a check of a folder that does not exist made an empty
+    # store there and called it valid. A store with some of its files missing
+    # is not this case: the checks below assess it.
+    if all([_is_absent(path) for path in (store_path, key_path, checkpoint_path)]):
+        raise ReceiptStoreNotFoundError(
+            "no receipt store exists here; nothing was created", path=str(store_path)
+        )
 
     if args.check_conformance:
         # The current store only: a legacy record is evidence under its own
@@ -1927,6 +1953,16 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     p_receipt.add_argument(
+        "--fail-on-invalid",
+        action="store_true",
+        help=(
+            "with --check-chain or --check-conformance: exit with status 1 when the "
+            "check reports the store invalid. Without this option the command exits "
+            "0 whatever the result, and a caller must read `integrity_valid` or "
+            "`conformance_valid` from the JSON output"
+        ),
+    )
+    p_receipt.add_argument(
         "--initialise-current-store",
         action="store_true",
         help=(
@@ -2014,6 +2050,12 @@ def main(argv: list[str] | None = None) -> int:
         print(render_doctor(result))
     else:
         print(json.dumps(result, sort_keys=True))
+    if (
+        args.command == "receipt"
+        and args.fail_on_invalid
+        and (result.get("integrity_valid") is False or result.get("conformance_valid") is False)
+    ):
+        return 1
     return 0
 
 

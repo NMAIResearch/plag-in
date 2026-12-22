@@ -4,7 +4,7 @@
 
 PLAG IN is an experimental source gateway for direct, inspectable access to local GGUF models. The statement above is the product requirement. It is not a blanket privacy guarantee.
 
-Version `0.1.0a3` supports Linux and Python 3.14 or newer. It does not download models, install a native runtime, execute tools or silently fall back to a remote provider.
+Version `0.1.0a4` supports Linux and Python 3.14 or newer. It does not download models, install a native runtime, execute tools or silently fall back to a remote provider.
 
 ## Quickstart: try it without a model
 
@@ -32,7 +32,7 @@ Check the installed command. Run in your terminal:
 .venv/bin/plag-in doctor --format json
 ```
 
-The command should exit successfully and print JSON. With no configuration supplied, `configuration.status` is `not_supplied`, and `locality_controls.status` and `runtime_settings.status` are `unconfigured`. These are expected results, not an installation failure. The report records `model_started: false`; it does not establish native-runtime availability, model compatibility or inference readiness.
+The command should exit successfully and print JSON. With no configuration supplied, `configuration.status` is `not_supplied`, and `locality_controls.status` and `runtime_settings.status` are `unconfigured`. These are expected results, not an installation failure. The report records `model_started: false`; it does not establish native-runtime availability, model compatibility or inference readiness. `inspection.filesystem_changes` covers PLAG IN's own configuration and state only. The Python interpreter may still write bytecode caches beside the modules it imports; `inspection.interpreter_bytecode_cache` is `writes_disabled` when the environment variable `PYTHONDONTWRITEBYTECODE` is set to any text, as in `PYTHONDONTWRITEBYTECODE=1 .venv/bin/plag-in doctor --format json`, or when Python itself is started with `-B`, and `unassessed` otherwise.
 
 You can now run the [synthetic tests](#verify) without a model. If you already have the required native bundle and model, continue to [Interactive setup](#interactive-setup).
 
@@ -135,7 +135,7 @@ PLAG IN exposes authenticated loopback routes for:
 
 Unsupported features are refused by name rather than silently ignored. PLAG IN does not execute tools or create an agent loop.
 
-The current alpha uses a generated local API key. Per-client identities and least-privilege key scopes are not implemented in `0.1.0a3`. Browser-origin and Host-header hardening are also not claimed.
+The current alpha uses a generated local API key. Per-client identities and least-privilege key scopes are not implemented in `0.1.0a4`. Browser-origin and Host-header hardening are also not claimed.
 
 ## Verify
 
