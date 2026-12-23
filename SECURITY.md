@@ -10,7 +10,7 @@ Security fixes are considered for the current alpha source. Linux is the only te
 
 Up to and including `0.1.0a4`, PLAG IN sent the prompt and the local key to the proxy when `http_proxy` was set. Use `0.1.0a5`. If you ran an earlier version with a proxy set, write a new key into the configuration.
 
-On the `llama-server` route, the same versions also passed on every `LLAMA_ARG_` variable and let `llama-server` read its `config.ini` files. With `LLAMA_ARG_RPC` or an `rpc` line set there, a `llama-server` built for it hands part of the work on your prompt to the computers named. We tried it with build 11370 of llama.cpp: started with either of them, it calls the address given. Started by `0.1.0a5` in the same surroundings, it does not.
+On the `llama-server` route, the same versions also passed on every `LLAMA_ARG_` variable and let `llama-server` read its `config.ini` files. With `LLAMA_ARG_RPC` or an `rpc` line set there, a `llama-server` built for it hands part of the work on your prompt to the computers named. This was tried with build 11370 of llama.cpp: started with either of them, it calls the address given. Started by `0.1.0a5` in the same surroundings, it does not.
 
 ## Reporting
 

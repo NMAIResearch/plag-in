@@ -2,7 +2,7 @@
 
 ## The fault to know about
 
-**With `http_proxy` set, earlier versions sent your prompt and the local key to the proxy.** The private test chat did so while its screen said "Remote provider: absent". The forward to `llama-server`, both health checks and the `curl` line that `connect` prints did the same. We found this in `0.1.0a4` and saw calls of the same kind in earlier versions, so treat every version before `0.1.0a5` as affected.
+**With `http_proxy` set, earlier versions sent your prompt and the local key to the proxy.** The private test chat did so while its screen said "Remote provider: absent". The forward to `llama-server`, both health checks and the `curl` line that `connect` prints did the same. This was found in `0.1.0a4`, and calls of the same kind were seen in earlier versions, so treat every version before `0.1.0a5` as affected.
 
 - If you never had a proxy set, nothing went out this way.
 - If you had one, write a new key into the configuration. The old one was sent too.
@@ -52,7 +52,7 @@ The suite is synthetic: it runs no model, no `llama-server` and no native librar
 
 ## Changes
 
-An [outside review of 0.1.0a3 on Crossreview](https://github.com/NMAIResearch/crossreview/issues/3) found three faults, F01 to F03. This version mends them, and two more that we found while checking the review.
+An [outside review of 0.1.0a3 on Crossreview](https://github.com/NMAIResearch/crossreview/issues/3) found three faults, F01 to F03. This version mends them, and two more that were found while checking the review.
 
 - F01: `doctor` now says what its `filesystem_changes` line covers, which is PLAG IN's own configuration and state. A new field, `interpreter_bytecode_cache`, says whether the Python interpreter was kept from writing bytecode caches.
 - F02: before a model loads, its estimated memory is compared with the limit that applies to the process. Until now it was compared with the fixed 12 GiB ceiling only.
