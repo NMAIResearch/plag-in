@@ -27,6 +27,7 @@ import contextlib
 import fcntl
 import json
 import os
+import re
 import secrets
 import shlex
 import signal
@@ -62,6 +63,32 @@ from plag_in.local_http import open_local
 # A session record is a small flat object. The bound refuses a file that is not
 # one for what it is, rather than reading an unbounded amount into memory.
 _SESSION_RECORD_READ_LIMIT = 65536
+
+# llama-server reads these at every start and has no option to leave them out.
+_ENGINE_SYSTEM_FILES = ("/etc/llama.cpp/config.ini", "/etc/llama/config.ini")
+_RPC_SETTING = re.compile(r"^[\s-]*(?:LLAMA_ARG_)?RPC\s*=", re.IGNORECASE | re.MULTILINE)
+
+
+def _engine_environment() -> dict[str, str]:
+    """PLAG IN's environment without the settings llama-server would take from it.
+
+    llama-server also takes its options from LLAMA_ variables and from config.ini
+    files. The option `rpc` hands part of the work on a prompt to other computers.
+    """
+    for name in _ENGINE_SYSTEM_FILES:
+        try:
+            text = Path(name).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue  # the engine cannot read it either
+        if _RPC_SETTING.search(text):
+            raise LocalityPolicyError(
+                f"{name} lets llama-server hand work to other computers; take the rpc line out",
+                path=name,
+            )
+    env = {name: value for name, value in os.environ.items() if not name.startswith("LLAMA_")}
+    # No file can be below this path, so the user's own config.ini is not read.
+    env["XDG_CONFIG_HOME"] = os.devnull
+    return env
 
 
 def _process_start_time_token(pid: int) -> str | None:
@@ -306,10 +333,12 @@ class Supervisor:
 
             executable_digest = hash_file(Path(resolved_argv0))
             argv_digest = canonical_digest({"argv": argv})
+            environment = _engine_environment()
 
             process = subprocess.Popen(  # noqa: S603 - argv is a fixed list, shell=False
                 argv,
                 shell=False,
+                env=environment,
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
@@ -320,24 +349,23 @@ class Supervisor:
             # always collected, whether or not `stop()` is ever called.
             threading.Thread(target=process.wait, daemon=True).start()
 
-            start_token = _process_start_time_token(process.pid)
-            record = SessionRecord(
-                alias=alias,
-                pid=process.pid,
-                executable=resolved_argv0,
-                executable_digest=executable_digest,
-                argv_digest=argv_digest,
-                start_time_token=start_token or "",
-                host=host,
-                port=port,
-                started_at=str(time.time()),
-            )
-            self._write_record(record)
-
             try:
+                start_token = _process_start_time_token(process.pid)
+                record = SessionRecord(
+                    alias=alias,
+                    pid=process.pid,
+                    executable=resolved_argv0,
+                    executable_digest=executable_digest,
+                    argv_digest=argv_digest,
+                    start_time_token=start_token or "",
+                    host=host,
+                    port=port,
+                    started_at=str(time.time()),
+                )
+                self._write_record(record)
                 self._wait_ready(process, host, port, health_path, ready_timeout_s)
             except BaseException:  # a stop during the start must not leave the engine behind
-                self._terminate_and_reap(alias, process, record.pid)
+                self._terminate_and_reap(alias, process, process.pid)
                 self._clear_record(alias)
                 raise
             return record

@@ -10,13 +10,17 @@
 
 What PLAG IN sends to this computer now never goes through a proxy.
 
+**A second way out existed on the `llama-server` route.** `llama-server` also takes settings from `LLAMA_ARG_` variables and from `config.ini` files. One of them, `rpc`, hands part of the work on a prompt to other computers. PLAG IN passed all of this on and still reported a local model. If you never set up RPC for llama.cpp, this did not concern you. Now `llama-server` gets no `LLAMA_` variables and does not see your own `config.ini`, and PLAG IN does not start it when a system-wide `config.ini` has an `rpc` line. If you set anything else for `llama-server` this way, it no longer applies; use `runtime` in PLAG IN's configuration.
+
 ## Other changes
 
 You may have to act on these:
 
 - A configuration without `security.auth_mode` now needs an API key. Before, it ran open. `serve`, `chat` and `gateway` stop before loading when no key fits the alias. To run without a key, write `"auth_mode": "none"`.
+- Every entry in `api_keys` needs an `id` and a `secret` that are text and not empty, also with `none`. A number or an empty secret stops the start.
+- A key that has expired, or whose `endpoints` allow no answer, no longer counts when PLAG IN looks for a key at the start.
 - `status` and `stop` answer `no_record` in place of `not_running` when they know nothing. They see `llama-server` sessions only.
-- On the embedded route, Chat Completions refuses `tools`, a `tool_choice` that asks for one, `response_format` other than text, a filled `stop` and `n` above 1 by name. Before, it dropped them in silence. `max_completion_tokens` now counts.
+- On the embedded route, Chat Completions refuses `tools`, a `tool_choice` that asks for one, `response_format` other than text, a filled `stop`, `n` above 1 and messages with `tool_calls` by name. Before, it dropped them in silence. `max_completion_tokens` now counts.
 
 Mended:
 
@@ -24,8 +28,10 @@ Mended:
 - A refused message, for example in a full conversation, no longer ends the private chat.
 - `chat --trial-model` and `gateway --trial-model` work with the configuration that setup writes. Before, they loaded the model and then stopped.
 - An answer from `llama-server` may take 120 seconds, as on the embedded route. The limit was 30. When `llama-server` refuses a request, its own status and reason reach the client.
+- Tool calls on the `llama-server` route work past the first turn. Before, PLAG IN refused the engine's own message, whose `content` is null, when it came back with the result.
+- An answer that `llama-server` breaks off gives a 502 and a receipt. Before, the connection closed without either.
 - Half an emoji, a NUL character, an accent in the key, very large numbers and very deep nesting get a typed answer. Before, the connection closed, or the message was cut without a word.
-- `kill` on `serve`, `chat` or `gateway` ends the model and the gateway too. Before, both ran on. Ctrl+C no longer prints a traceback after `serve`.
+- `kill` on `serve`, `chat` or `gateway` ends the model and the gateway too. Before, both ran on. Ctrl+C no longer prints a traceback, also while the model is still loading.
 - An engine that ends during the start is reported at once.
 - Setup names the library version it needs. The model list says beforehand when it has to read large files whole.
 - When a receipt store is refused, the message names the way to a new one.
@@ -33,7 +39,7 @@ Mended:
 
 ## Verification boundary
 
-The suite passed 852 of 852 tests, N = 852, on 2026-12-23. For `0.1.0a4` it was 808 of 808. Three older tests relied on the open default and now state `none`. One expected `not_running` and now expects `no_record`.
+The suite passed 863 of 863 tests, N = 863, on 2026-12-23. For `0.1.0a4` it was 808 of 808. Three older tests relied on the open default and now state `none`. One expected `not_running` and now expects `no_record`.
 
 All of this is synthetic. No model, no `llama-server` and no native library was run for this version, and a stand-in replaced `systemd-run`. Route A of the README has only been run with the stand-in engine. The live results below remain specific to `0.1.0a2`.
 

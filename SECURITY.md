@@ -10,6 +10,8 @@ Security fixes are considered for the current alpha source. Linux is the only te
 
 Up to and including `0.1.0a4`, PLAG IN sent the prompt and the local key to the proxy when `http_proxy` was set. Use `0.1.0a5`. If you ran an earlier version with a proxy set, write a new key into the configuration.
 
+On the `llama-server` route, the same versions also passed on every `LLAMA_ARG_` variable and let `llama-server` read its `config.ini` files. With `LLAMA_ARG_RPC` or an `rpc` line set there, a `llama-server` built for it hands part of the work on your prompt to the computers named. We found this in the documentation and source of llama.cpp and did not try it with a real `llama-server`.
+
 ## Reporting
 
 Send non-public vulnerability reports to `NMAIResearch@proton.me`. Include the affected version, operating system, reproduction steps and the security boundary expected.
@@ -20,6 +22,7 @@ Do not include model weights, private prompts, credentials or unrelated personal
 
 - The gateway binds to loopback. It requires an API key unless the configuration says `auth_mode` `none`, and does not start without one.
 - Requests PLAG IN sends to its own gateway and engine never go through a proxy.
+- `llama-server` gets no `LLAMA_` variables and does not see your own `config.ini`. PLAG IN does not start it when `/etc/llama.cpp/config.ini` or `/etc/llama/config.ini` has an `rpc` line. Other settings in these two files still apply.
 - Configuration, model loading and receipt-store creation require explicit operator actions.
 - Remote fallback is absent.
 - Model identity derives from complete local bytes, not from a tag or model response.

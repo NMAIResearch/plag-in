@@ -669,9 +669,13 @@ def _profile_api_key(config, alias: str) -> str | None:
             "under security.api_keys, or write security.auth_mode \"none\" to run without a key"
         )
     for key in config.security.api_keys:
-        if not key.aliases or alias in key.aliases:
+        if key.can_ask() and (not key.aliases or alias in key.aliases):
             return key.secret
-    raise ConfigurationError(f"no API key permits this alias: {alias}", alias=alias)
+    raise ConfigurationError(
+        f"no API key permits this alias: {alias}. A key that has expired, or whose endpoints "
+        "leave out both chat_completions and responses, does not count",
+        alias=alias,
+    )
 
 
 def _select_tested_profile(config, input_fn: Callable[[str], str], output: TextIO):
@@ -1034,8 +1038,8 @@ def run_private_chat(
                 messages.pop()
                 print(
                     f"No answer: {exc.message}\n"
-                    "Your last message was left out. Send a shorter one, or type /exit and "
-                    "start again with an empty conversation.",
+                    "Your last message was left out. If the conversation is too long, type /exit "
+                    "and start again.",
                     file=output,
                 )
                 continue
@@ -2118,6 +2122,9 @@ def main(argv: list[str] | None = None) -> int:
     except PlagInError as exc:
         print(json.dumps(exc.to_dict()), file=sys.stderr)
         return 1
+    except KeyboardInterrupt:  # Ctrl+C or `kill`, where no loop waits for it
+        print("Stopped.", file=sys.stderr)
+        return 130
     if result is None:
         return 0
     if args.command == "doctor" and args.format == "human":

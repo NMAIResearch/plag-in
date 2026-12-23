@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from plag_in import cli
+from plag_in.config import load_config, with_trial_profile
 from plag_in.errors import ConfigurationError, NativeRuntimeError
 from plag_in.identity import hash_file
 from plag_in.setup_flow import WANTED_BUNDLE, build_config
@@ -98,6 +99,7 @@ class ChatStaysOpenTest(WrittenConfigurationCase):
         text = self.run_command(cli.run_private_chat, "y", "one", "a long message", "two", "/exit")
         self.assertEqual(text.count("No answer: "), 1)
         self.assertIn("exceed the effective context", text)
+        self.assertIn("If the conversation is too long, type /exit and start again.", text)
         self.assertIn("model> answer to one, two\n", text)
         self.assertIn("Requests recorded: 3", text)
         self.assertEqual(self.model_was_closed(), [True])
@@ -124,6 +126,28 @@ class TrialFromAWrittenConfigurationTest(WrittenConfigurationCase):
         self.run_command(cli.run_private_chat, "y", "y", "/exit", trial_model="other:latest")
         self.assertEqual(self.config_path.read_bytes(), before)
 
+    def test_only_one_key_gets_the_trial_model(self):
+        def key(name, **limits):
+            return {"id": name, "secret": f"{name}-secret", **limits}
+
+        old = "2020-01-01T00:00:00Z"
+        for keys, expected in (
+            # The first one that works, which is the one PLAG IN prints and uses.
+            ([key("a", aliases=["x"]), key("b", aliases=["y"])], [("x", "trial"), ("y",)]),
+            ([key("a", aliases=["x"], expiry=old), key("b", aliases=["y"])], [("x",), ("y", "trial")]),
+            # A key without a list can use it already.
+            ([key("a", aliases=["x"]), key("b")], [("x",), ()]),
+        ):
+            with self.subTest(keys):
+                self.data["security"]["api_keys"] = keys
+                config = load_config(self.data)
+                engine = next(iter(config.engines))
+                trial = with_trial_profile(config, "trial", self.root / "m.gguf", engine, "m")
+                self.assertEqual([k.aliases for k in trial.security.api_keys], expected)
+                self.assertIn(
+                    cli._profile_api_key(trial, "trial"), ("a-secret", "b-secret")  # noqa: SLF001
+                )
+
     def test_a_key_for_other_aliases_stops_before_the_model_loads(self):
         self.data["security"]["api_keys"][0]["aliases"] = ["another"]
         self.write()
@@ -141,6 +165,29 @@ class KeyByDefaultTest(WrittenConfigurationCase):
             with self.assertRaisesRegex(ConfigurationError, 'add one.*auth_mode "none"'):
                 self.run_command(command, "y")
         self.assertEqual(_FakeEmbedded.instances, [])
+
+    def test_a_key_that_cannot_ask_stops_the_start_or_is_passed_over(self):
+        good = self.data["security"]["api_keys"][0]
+        for limit in ({"expiry": "2020-01-01T00:00:00Z"}, {"endpoints": ["models_list"]}):
+            useless = {**good, "id": "old", "secret": "useless", **limit}
+            with self.subTest(limit):
+                self.data["security"]["api_keys"] = [useless]
+                self.write()
+                for command in (cli.run_private_chat, cli.run_profile_gateway):
+                    with self.assertRaisesRegex(ConfigurationError, "expired"):
+                        self.run_command(command, "y")
+                self.assertEqual(_FakeEmbedded.instances, [])
+                self.data["security"]["api_keys"] = [useless, good]
+                self.write()
+                text = self.run_command(cli.run_private_chat, "y", "one", "/exit")
+                self.assertIn("model> answer to one", text)
+                _FakeEmbedded.instances = []
+
+    def test_a_key_for_responses_alone_may_serve(self):
+        self.data["security"]["api_keys"][0]["endpoints"] = ["responses"]
+        config = load_config(self.data)
+        alias = next(iter(config.profiles))
+        self.assertEqual(cli._profile_api_key(config, alias), "s" * 64)  # noqa: SLF001
 
     def test_serve_without_a_key_starts_no_engine(self):
         (self.root / "models" / "m.gguf").write_bytes(b"x")

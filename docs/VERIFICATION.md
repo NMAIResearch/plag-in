@@ -6,9 +6,9 @@ The suite result is for `0.1.0a5`. The model matrix, the protocol and client res
 
 ## Public source suite
 
-The declared suite passed 852 of 852 tests, N = 852, on 2026-12-23. For `0.1.0a2` it passed 791 of 791 on 2026-08-29.
+The declared suite passed 863 of 863 tests, N = 863, on 2026-12-23. For `0.1.0a2` it passed 791 of 791 on 2026-08-29.
 
-It covers configuration validation, identity binding, path containment, compatibility derivation, bounded GGUF parsing, receipt integrity, receipt-store generations, API authentication, requests that bypass a proxy, stopping, the commands in the documents, body and generation bounds, setup controls, resource-policy paths, embedded-adapter fixtures and failure cleanup.
+It covers configuration validation, identity binding, path containment, compatibility derivation, bounded GGUF parsing, receipt integrity, receipt-store generations, API authentication, requests that bypass a proxy, the settings `llama-server` does not receive, stopping, the commands in the documents, body and generation bounds, setup controls, resource-policy paths, embedded-adapter fixtures and failure cleanup.
 
 Fixture engines and native doubles do not establish live model behaviour. A host-context pass is not a restricted-sandbox pass.
 
@@ -57,6 +57,7 @@ Receipts bind local model and runtime evidence under a local integrity mode. The
 ## Unassessed
 
 - Route A of the README with a real `llama-server` and a real model. It has been run with a stand-in engine only.
+- That a real `llama-server` ignores the caller's variables and `config.ini` as arranged. This rests on the source of llama.cpp, read on 2026-12-23.
 - Prompts longer than one batch with the real native library. The slices have been tested with a stand-in that keeps its limit.
 - Original Phase 2 per-entry resource measurements. Repair-time measurements are recorded separately.
 - Runtime behaviour of the 20 refused models.

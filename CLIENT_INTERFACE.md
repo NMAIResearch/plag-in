@@ -61,7 +61,7 @@ An endpoint is marked `tested` only when every authorised served alias reports t
 
 Both request protocols reach one generation path. Neither is ranked above the other in the capability document, the status document or the interactive menus, and neither reads the client's name, user-agent or executable to decide how a request is handled. Each publishes its exact implemented subset under `protocol_subsets` in the capability document, so a client learns what is supported without probing for it by failure.
 
-On Chat Completions the embedded route reads `max_completion_tokens` as `max_tokens`. It refuses `tools`, a `tool_choice` that asks for one, `response_format` other than text, a filled `stop` and `n` above 1 with a typed unsupported-capability error naming the field. Any other field outside `supported_fields` has no effect there. The `llama-server` route passes every field on unchanged. When `llama-server` refuses a request with a 4xx status, the client receives that status and the engine's reason under the type `backend_refused`.
+On Chat Completions the embedded route reads `max_completion_tokens` as `max_tokens`. It refuses `tools`, a `tool_choice` that asks for one, `response_format` other than text, a filled `stop`, `n` above 1 and messages that hold `tool_calls` with a typed unsupported-capability error naming the field. Any other field outside `supported_fields` has no effect there. The `llama-server` route passes every field on unchanged. An assistant message with `tool_calls` may have `content` null or none, so a client can send it back with the tool's result. When `llama-server` refuses a request with a 4xx status, the client receives that status and the engine's reason under the type `backend_refused`.
 
 ### 3.1 Responses subset
 
@@ -136,6 +136,8 @@ The gateway authenticates client applications, not the harness's end users. A cl
 - loopback or approved network origin;
 - request and queue limits;
 - an expiry time.
+
+A trial model is open to keys without a list of aliases. When every key that works has such a list, the first one may use the trial model as well, for as long as the trial runs.
 
 Keys are displayed once. Configuration exports omit secrets unless the operator requests an explicit secret-bearing output.
 

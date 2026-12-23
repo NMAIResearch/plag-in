@@ -142,6 +142,18 @@ class ApiKey:
     origin: str = "loopback"
     expiry: str | None = None
 
+    def expired(self) -> bool:
+        return (
+            self.expiry is not None
+            and datetime.now(timezone.utc) >= parse_utc_timestamp(self.expiry)
+        )
+
+    def can_ask(self) -> bool:
+        """Not expired, and allowed to ask a model for an answer."""
+        return not self.expired() and (
+            not self.endpoints or not {"chat_completions", "responses"}.isdisjoint(self.endpoints)
+        )
+
 
 @dataclass(frozen=True)
 class BindConfig:
@@ -363,9 +375,9 @@ def with_trial_profile(
     to a configuration file: trying a model must not change what the
     computer is configured to serve (D-021). The returned profile is always
     `unverified`, so no trial can promote a model, and an alias already
-    declared in the configuration is refused rather than shadowed. A key
-    limited to some aliases is given the trial alias too, or nobody could
-    use the trial.
+    declared in the configuration is refused rather than shadowed. When every
+    key that works is limited to some aliases, the first of them is given the
+    trial alias too, or nobody could use the trial. The others keep their limit.
     """
     validate_alias(alias)
     if alias in config.profiles:
@@ -383,12 +395,13 @@ def with_trial_profile(
         display_name=display_name,
         compatibility_status="unverified",
     )
-    api_keys = tuple(
-        replace(key, aliases=(*key.aliases, alias)) if key.aliases else key
-        for key in config.security.api_keys
-    )
+    api_keys = list(config.security.api_keys)
+    working = [index for index, key in enumerate(api_keys) if key.can_ask()]
+    if working and all(api_keys[index].aliases for index in working):
+        first = api_keys[working[0]]
+        api_keys[working[0]] = replace(first, aliases=(*first.aliases, alias))
     return replace(
-        config, profiles=profiles, security=replace(config.security, api_keys=api_keys)
+        config, profiles=profiles, security=replace(config.security, api_keys=tuple(api_keys))
     )
 
 

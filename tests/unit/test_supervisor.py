@@ -17,6 +17,7 @@ from plag_in.errors import (
     AliasAlreadyRunningError,
     BackendUnavailableError,
     ExecutableNotAllowedError,
+    LocalityPolicyError,
     PortConflictError,
     ProcessIdentityError,
 )
@@ -226,6 +227,49 @@ class SupervisorStartStopTests(unittest.TestCase):
                 )
         self.assertIsNotNone(started[0].poll())
         self.assertIsNone(self.supervisor.load_record("fixture-alias"))
+
+    def _start_fixture(self):
+        port = free_port()
+        return self.supervisor.start(
+            alias="fixture-alias", argv=self._argv(port), allowlisted_executable=str(FAKE_ENGINE_PATH),
+            host=self.host, port=port, health_path="/health",
+        )
+
+    def test_the_engine_does_not_receive_settings_that_can_name_another_computer(self):
+        # llama-server reads LLAMA_ARG_RPC, and `rpc` from $XDG_CONFIG_HOME/llama/config.ini.
+        settings = {
+            "LLAMA_ARG_RPC": "192.0.2.7:50052",
+            "LLAMA_ARG_LOG_FILE": "prompts.log",
+            "XDG_CONFIG_HOME": self.tmp.name,
+            "CUDA_VISIBLE_DEVICES": "0",
+        }
+        with patch.dict(os.environ, settings):
+            record = self._start_fixture()
+        try:
+            raw = Path(f"/proc/{record.pid}/environ").read_bytes().decode()
+        finally:
+            self.supervisor.stop("fixture-alias")
+        received = dict(line.split("=", 1) for line in raw.split("\0") if "=" in line)
+        self.assertEqual([name for name in received if name.startswith("LLAMA_")], [])
+        self.assertFalse(Path(received["XDG_CONFIG_HOME"], "llama", "config.ini").exists())
+        self.assertFalse(Path(received["XDG_CONFIG_HOME"]).is_dir())
+        self.assertEqual(received["CUDA_VISIBLE_DEVICES"], "0")
+        self.assertIn("PATH", received)
+
+    def test_a_system_file_that_names_other_computers_stops_the_start(self):
+        system_file = Path(self.tmp.name) / "config.ini"
+        with patch("plag_in.supervisor._ENGINE_SYSTEM_FILES", (str(system_file),)):
+            for line in ("rpc = 192.0.2.7:50052", "  --RPC=192.0.2.7:50052", "LLAMA_ARG_RPC = x:1"):
+                with self.subTest(line):
+                    system_file.write_text(f"version = 1\n[*]\n{line}\n", encoding="utf-8")
+                    try:
+                        with self.assertRaisesRegex(LocalityPolicyError, "other computers"):
+                            self._start_fixture()
+                    finally:  # a failed test must not leave an engine behind
+                        self.assertEqual(self.supervisor.stop("fixture-alias")["state"], "no_record")
+            system_file.write_text("[*]\n; rpc = 192.0.2.7:50052\nthreads = 4\n", encoding="utf-8")
+            self._start_fixture()
+            self.supervisor.stop("fixture-alias")
 
     def test_executable_mutation_changes_the_session_digest(self):
         variant_a = Path(self.tmp.name) / "engine_a.py"

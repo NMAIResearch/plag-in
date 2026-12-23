@@ -2,7 +2,7 @@
 
 **Local inference controls with inspectable metadata receipts.**
 
-PLAG IN runs a language model file you already have, on your own Linux computer, and gives your programs one local address and a key for it. For every request it keeps a receipt: which model file answered, with which settings, when, and how many tokens. The receipt never holds the text.
+PLAG IN runs a language model file you already have, on your own Linux computer, and gives your programs one local address and a key for it. For every request that reaches the model it keeps a receipt: which model file answered, with which settings, when, and how many tokens. The receipt never holds the text.
 
 **Early alpha: do not use it for sensitive work.** Version `0.1.0a5` needs Linux and Python 3.14 or newer. It downloads no model, runs no tools and has no route to a remote provider. That is a property of this program, not a guarantee for your computer: see the [security policy](SECURITY.md).
 
@@ -51,6 +51,12 @@ Save this as `config.json` and put in your own two paths:
 python3 -c "import secrets; print(secrets.token_hex(32))"
 ```
 
+The file now holds your key, so let only your own account read it. Run in your terminal:
+
+```text
+chmod 600 config.json
+```
+
 `gpu_layers` `"0"` uses the processor only; `"auto"` uses an NVIDIA card. Start the model. Run in your terminal:
 
 ```text
@@ -86,7 +92,13 @@ The file must hold a chat template. A trial changes no configuration, and the mo
 - Address: `http://127.0.0.1:19080/v1`, with your key and the alias as the model name.
 - **If your system uses a proxy, set `no_proxy=127.0.0.1` for your own programs.** Otherwise they may hand the text and the key to the proxy. What PLAG IN itself sends never goes through one.
 - A key is needed unless the configuration says `"auth_mode": "none"` under `security`. With `none`, every program on the computer can use the model, and a page open in your browser may be able to.
-- Ctrl+C in its terminal, or `kill`, ends PLAG IN and the model. `plag-in status` and `plag-in stop` see route A only.
+- Ctrl+C in its terminal, or `kill`, ends PLAG IN and the model.
+
+On route A, `stop` ends the model from another terminal, and `status` with the same options shows whether it runs. PLAG IN itself stays open without a model until you press Ctrl+C. Run in your terminal, in the same folder:
+
+```text
+.venv/bin/plag-in stop --alias my-model --state-dir state
+```
 
 ## What it provides
 
@@ -95,7 +107,7 @@ The file must hold a chat template. A trial changes no configuration, and the mo
 - Receipts in a hash-chained store, with a checker: `plag-in receipt --check-chain --state-dir state`.
 - Limits on request size, answer length, memory and swap.
 
-On route B, `tools`, a `tool_choice` that asks for one, `response_format` other than text, `stop` and `n` above 1 are refused by name. On route A they go to `llama-server` unchanged. A field PLAG IN does not know has no effect on route B. The [client interface](CLIENT_INTERFACE.md) has the details.
+On route B, `tools`, a `tool_choice` that asks for one, `response_format` other than text, `stop`, `n` above 1 and messages with earlier tool calls are refused by name. On route A they go to `llama-server` unchanged. A field PLAG IN does not know has no effect on route B. The [client interface](CLIENT_INTERFACE.md) has the details.
 
 PLAG IN is not a model distributor, chat application, agent framework, browser security boundary or substitute for operating-system isolation. Setup writes one key for all your programs, and there is no Host or Origin check.
 

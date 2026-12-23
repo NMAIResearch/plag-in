@@ -36,6 +36,7 @@ for inference-specific admission after routing.
 from __future__ import annotations
 
 import hmac
+import http.client
 import itertools
 import json
 import math
@@ -53,7 +54,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import TYPE_CHECKING, Callable
 
 from plag_in.aliasing import validate_alias
-from plag_in.config import ApiKey, GatewayConfig, is_loopback, parse_utc_timestamp
+from plag_in.config import ApiKey, GatewayConfig, is_loopback
 from plag_in.engines.base import GENERATION_TIMEOUT_S, EngineAdapter
 from plag_in.errors import (
     AuthenticationError,
@@ -391,10 +392,7 @@ class GatewayContext:
         raise AuthenticationError("invalid API key")
 
     def _check_expiry(self, key: ApiKey) -> None:
-        if key.expiry is None:
-            return
-        expiry_utc = parse_utc_timestamp(key.expiry)
-        if datetime.now(timezone.utc) >= expiry_utc:
+        if key.expired():
             raise AuthenticationError("API key has expired", key_id=key.id)
 
     def _check_origin(self, key: ApiKey, client_host: str) -> None:
@@ -669,7 +667,9 @@ class GatewayContext:
                 backend_exc.fields["receipt_id"] = failed_record["request_id"]
                 raise
             latency_us = round((time.monotonic() - start) * 1_000_000)
-            usage = response_body.get("usage", {}) if isinstance(response_body, dict) else {}
+            usage = response_body.get("usage")
+            if not isinstance(usage, dict):
+                usage = {}
             record = self._append_receipt(
                 request_id=request_id, alias=alias, backend=backend,
                 start=start, usage=usage, status="completed", latency_us=latency_us,
@@ -836,7 +836,9 @@ class GatewayContext:
                 if 400 <= exc.code < 500 and exc.code not in (401, 403):
                     raise BackendRefusedError(_engine_reason(exc), exc.code) from exc
                 raise BackendUnavailableError(f"backend request failed: {exc}") from exc
-        except (urllib.error.URLError, ConnectionError, TimeoutError) as exc:
+        except (
+            urllib.error.URLError, http.client.HTTPException, ConnectionError, TimeoutError
+        ) as exc:
             raise BackendUnavailableError(f"backend request failed: {exc}") from exc
         try:
             parsed = json.loads(raw)
@@ -860,6 +862,12 @@ def _engine_reason(response) -> str:
 def _embedded_chat_body(body: dict) -> dict:
     """Refuse by name what the embedded engine would otherwise drop in silence."""
     for index, message in enumerate(body["messages"]):
+        if message.get("tool_calls"):
+            raise UnsupportedCapabilityError(
+                "'tool_calls' is not supported by the embedded engine",
+                field="tool_calls",
+                message_index=index,
+            )
         if "\0" in message["content"]:
             # The native template reads a C string and would stop here.
             raise InvalidRequestError(
@@ -1193,6 +1201,8 @@ def _validate_text_only_chat_body(body: dict) -> None:
                 "message has an unsupported or missing role", message_index=index
             )
         content = message.get("content")
+        if content is None and role == "assistant" and message.get("tool_calls"):
+            content = ""  # what an engine answers when it asks for a tool
         if isinstance(content, list):
             raise UnsupportedCapabilityError(
                 "structured media content is not supported by the text-only MVP",

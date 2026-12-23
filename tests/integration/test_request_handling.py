@@ -45,6 +45,9 @@ class _Engine(BaseHTTPRequestHandler):
     def do_POST(self):  # noqa: N802 - stdlib method name
         self.server.bodies.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
         time.sleep(self.server.delay_s)
+        if self.server.raw is not None:
+            self.wfile.write(self.server.raw)
+            return
         data = json.dumps(self.server.answer).encode()
         try:
             self.send_response(self.server.status)
@@ -68,9 +71,10 @@ class _GatewayCase(unittest.TestCase):
         self._replace_backend(inference_mode="embedded", inference_backend=engine)
         return engine
 
-    def use_engine(self, *, status: int = 200, answer: dict | None = None, delay_s: float = 0):
+    def use_engine(self, *, status: int = 200, answer: dict | None = None, delay_s: float = 0,
+                   raw: bytes | None = None):
         engine = ThreadingHTTPServer(("127.0.0.1", 0), _Engine)
-        engine.bodies, engine.status, engine.delay_s = [], status, delay_s
+        engine.bodies, engine.status, engine.delay_s, engine.raw = [], status, delay_s, raw
         engine.answer = answer or {
             "choices": [{"index": 0, "message": {"role": "assistant", "content": "whole answer"}}]
         }
@@ -201,6 +205,44 @@ class FieldsOfTheEmbeddedRouteTest(_GatewayCase):
         self.assertNotIn("max_tokens", engine.bodies[0])
 
 
+class ToolCallsTakeTwoTurnsTest(_GatewayCase):
+    CALL = {"id": "c1", "type": "function", "function": {"name": "f", "arguments": "{}"}}
+    RESULT = {"role": "tool", "tool_call_id": "c1", "content": "42"}
+
+    def second_turn(self, message: dict) -> list[dict]:
+        return [{"role": "user", "content": "hi"}, message, self.RESULT]
+
+    def test_llama_server_gets_its_own_answer_back_with_the_result(self):
+        message = {"role": "assistant", "content": None, "tool_calls": [self.CALL]}
+        engine = self.use_engine(answer={"choices": [{"index": 0, "message": message}]})
+        status, answer = self.post(tools=[{"type": "function", "function": {"name": "f"}}])
+        self.assertEqual((status, answer["choices"][0]["message"]), (200, message))
+        without_content = {k: v for k, v in message.items() if k != "content"}
+        for sent in (message, without_content):
+            with self.subTest(sent):
+                self.assertEqual(self.post(messages=self.second_turn(sent))[0], 200)
+                self.assertEqual(engine.bodies[-1]["messages"], self.second_turn(sent))
+
+    def test_content_may_be_missing_only_beside_tool_calls(self):
+        self.use_engine()
+        for message in (
+            {"role": "assistant", "content": None},
+            {"role": "assistant", "content": None, "tool_calls": []},
+            {"role": "user", "content": None, "tool_calls": [self.CALL]},
+        ):
+            with self.subTest(message):
+                self.assertEqual(self.post(messages=[message])[0], 400)
+
+    def test_the_embedded_engine_refuses_earlier_tool_calls_by_name(self):
+        engine = self.use_embedded()
+        for content in (None, "", "I will look it up"):
+            message = {"role": "assistant", "content": content, "tool_calls": [self.CALL]}
+            with self.subTest(content):
+                status, answer = self.post(messages=self.second_turn(message))
+                self.assertEqual((status, answer["error"]["field"]), (501, "tool_calls"))
+        self.assertEqual(engine.bodies, [])
+
+
 class AnswersFromLlamaServerTest(_GatewayCase):
     def test_both_routes_share_one_time_limit(self):
         self.assertEqual(gateway.GENERATION_TIMEOUT_S, 120)
@@ -226,6 +268,26 @@ class AnswersFromLlamaServerTest(_GatewayCase):
     def test_a_refusal_without_a_readable_reason_keeps_its_status(self):
         self.use_engine(status=413, answer=["no reason here"])
         self.assertEqual(self.post()[0], 413)
+
+    def test_a_broken_answer_is_a_502_and_leaves_a_receipt(self):
+        for name, raw in (
+            ("cut short", b"HTTP/1.0 200 OK\r\nContent-Length: 900\r\n\r\n{"),
+            ("not HTTP", b"garbage\r\n\r\n"),
+        ):
+            with self.subTest(name):
+                self.use_engine(raw=raw)
+                status, answer = self.post()
+                self.assertEqual((status, answer["error"]["type"]), (502, "backend_unavailable"))
+                last = self.stack.receipts_path.read_text(encoding="utf-8").splitlines()[-1]
+                self.assertEqual(json.loads(last)["request_id"], answer["error"]["receipt_id"])
+
+    def test_an_answer_without_readable_usage_still_arrives(self):
+        for usage in (None, 5):
+            with self.subTest(usage):
+                self.use_engine(answer={"choices": [], "usage": usage})
+                self.assertEqual(self.post()[0], 200)
+                last = self.stack.receipts_path.read_text(encoding="utf-8").splitlines()[-1]
+                self.assertEqual(json.loads(last)["status"], "completed")
 
     def test_other_engine_errors_stay_a_502(self):
         # 401 is about the key PLAG IN holds for the engine, so it is not the client's.
