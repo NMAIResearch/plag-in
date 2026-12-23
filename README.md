@@ -2,158 +2,138 @@
 
 **Local inference controls with inspectable metadata receipts.**
 
-PLAG IN is an experimental source gateway for direct, inspectable access to local GGUF models. The statement above is the product requirement. It is not a blanket privacy guarantee.
+PLAG IN runs a language model file you already have, on your own Linux computer, and gives your programs one local address and a key for it. For every request it keeps a receipt: which model file answered, with which settings, when, and how many tokens. The receipt never holds the text.
 
-Version `0.1.0a4` supports Linux and Python 3.14 or newer. It does not download models, install a native runtime, execute tools or silently fall back to a remote provider.
+**Early alpha: do not use it for sensitive work.** Version `0.1.0a5` needs Linux and Python 3.14 or newer. It downloads no model, runs no tools and has no route to a remote provider. That is a property of this program, not a guarantee for your computer: see the [security policy](SECURITY.md).
 
-## Quickstart: try it without a model
+## Try it without a model
 
-You need Linux and Python 3.14 or newer with `venv` and `pip` support. Start in the root of a fresh source checkout, the directory containing `pyproject.toml`. No model or native runtime is needed for installation, the doctor report or the synthetic tests.
-
-**For inference later:** you must already hold a GGUF model and a native `libllama` bundle whose complete component digests match a [registered native ABI profile](src/plag_in/native_profiles.py). An arbitrary `libllama` build is not sufficient. Supporting another build requires a reviewed profile and regression coverage; changing a filename or configuration label cannot admit it.
-
-Create a virtual environment. Run in your terminal:
+Run in your terminal, in the folder that holds `pyproject.toml`:
 
 ```text
 python3 -m venv .venv
-```
-
-Install from this checkout. Run in your terminal:
-
-```text
 .venv/bin/python -m pip install .
-```
-
-This source installation may download the declared build dependency, `setuptools>=68`. It does not install a model or native runtime. For a machine without network access, see [Offline installation](#offline-installation).
-
-Check the installed command. Run in your terminal:
-
-```text
 .venv/bin/plag-in doctor --format json
 ```
 
-The command should exit successfully and print JSON. With no configuration supplied, `configuration.status` is `not_supplied`, and `locality_controls.status` and `runtime_settings.status` are `unconfigured`. These are expected results, not an installation failure. The report records `model_started: false`; it does not establish native-runtime availability, model compatibility or inference readiness. `inspection.filesystem_changes` covers PLAG IN's own configuration and state only. The Python interpreter may still write bytecode caches beside the modules it imports; `inspection.interpreter_bytecode_cache` is `writes_disabled` when the environment variable `PYTHONDONTWRITEBYTECODE` is set to any text, as in `PYTHONDONTWRITEBYTECODE=1 .venv/bin/plag-in doctor --format json`, or when Python itself is started with `-B`, and `unassessed` otherwise.
+`doctor` changes none of PLAG IN's own files; Python may still write its bytecode caches. Without a configuration it reports `not_supplied` and `unconfigured`, which is expected, and `model_started: false`. It does not say whether a model would run. The installation may download one build tool, `setuptools`; without a network see [Offline installation](#offline-installation).
 
-You can now run the [synthetic tests](#verify) without a model. If you already have the required native bundle and model, continue to [Interactive setup](#interactive-setup).
+## What you need
 
-## Historical evidence (0.1.0a2)
+There are two routes to a real answer. Both need:
 
-The public source passed 791 of 791 fixture and integration tests, N = 791, on 2026-08-29.
+- 20 GiB of RAM free at the moment of the start, also for a small model;
+- a model file of at most 5 GiB;
+- `systemd-run`, which puts the model under a hard memory limit;
+- if a graphics card is used: an NVIDIA card with `nvidia-smi`, and free card memory of 1.5 times the model file plus 2 GiB, but at least 4 GiB.
 
-A bounded local compatibility exercise recorded one outcome for each of 27 held manifest entries, N = 27:
+PLAG IN refuses to start when one of these is missing. One answer may take 120 seconds. On a slow computer ask for fewer tokens (`max_tokens`).
 
-- 5 completed the declared live operational trial;
-- 20 were refused by the declared resource policy before loading;
-- 1 was a duplicate effective identity;
-- 1 required a remote provider and was not contacted.
+### Route A: any GGUF file, with llama-server
 
-Only the exact registered Qwen2.5 3B profile served as `tested`. Four other models that completed the trial remained `unverified`. A successful response did not promote a model.
+You need a GGUF file from a source you trust and a current `llama-server` from [llama.cpp](https://github.com/ggml-org/llama.cpp). This route has been tested with a stand-in engine only, not yet with a real `llama-server`.
 
-The operational trial checked load, model listing, non-streaming and streaming generation, a two-turn template, receipts and cleanup. It did not establish model quality. No comparative performance baseline was run.
+Save this as `config.json` and put in your own two paths:
 
-Raw authenticated HTTP passed the implemented Chat Completions and Responses text subsets in streaming and non-streaming forms. Installed client results were narrower:
-
-- Codex CLI required unsupported Responses tool semantics and was `adapter_required`.
-- Claude Code required the Anthropic Messages API and was `adapter_required`.
-- Legacy Gemini CLI and Antigravity CLI were `trial_failed`; no Google GenAI protocol result was observed.
-- An Odysseus discovery and path fixture was `protocol_compatible_unverified`; its own HTTP client and running application were not exercised.
-
-Historical absence of external traffic during these compatibility trials is unassessed because no traffic capture was retained. Ordinary PLAG IN operation does not install an operating-system egress policy.
-
-## What it provides
-
-- Exact local model-file hashing and path containment.
-- Bounded GGUF header and metadata inspection before native load.
-- Registered native ABI profiles bound to complete component digests.
-- Exact compatibility records for reviewed model and native-profile pairs.
-- Explicit unverified local trials without automatic promotion.
-- Embedded `libllama` inference with no child inference server.
-- Authenticated loopback Chat Completions and Responses text subsets.
-- Requested and effective runtime-profile records.
-- Content-free, hash-chained receipts with active-store generations and verification.
-- Bounded body, generation, memory and swap controls.
-- Read-only host inspection and a confirmed first-run workflow.
-
-PLAG IN is not a model distributor, chat application, agent framework, browser security boundary or substitute for operating-system isolation.
-
-## Offline installation
-
-Use this alternative only when the build toolchain, including `setuptools>=68` and wheel-building support, is already installed for your chosen Python 3.14 or newer interpreter. It reuses that interpreter's packages for the build; the environment is not isolated from those packages. Start in a fresh source checkout without an existing `.venv`.
-
-Run in your terminal:
-
-```text
-python3 -m venv --system-site-packages .venv
+```json
+{
+  "model_roots": ["/path/to/models"],
+  "engines": {"llama_server": {"executable": "/path/to/llama-server"}},
+  "bind": {"host": "127.0.0.1", "port": 19080},
+  "security": {"api_keys": [{"id": "me", "secret": ""}]},
+  "runtime": {"gpu_layers": "0"}
+}
 ```
 
-Confirm the available setuptools version is at least 68. Run in your terminal:
+`secret` is the key your programs will send. An empty one is refused. This prints a good one. Run in your terminal:
 
 ```text
-.venv/bin/python -c "import setuptools; print(setuptools.__version__)"
+python3 -c "import secrets; print(secrets.token_hex(32))"
 ```
 
-Install using that existing build backend, without consulting a package index. Run in your terminal:
+`gpu_layers` `"0"` uses the processor only; `"auto"` uses an NVIDIA card. Start the model. Run in your terminal:
 
 ```text
-.venv/bin/python -m pip install --no-index --no-build-isolation .
+.venv/bin/plag-in serve --config config.json --alias my-model --model-path /path/to/models/model.gguf --engine-port 19081 --state-dir state --ready-timeout 120 --confirm-runtime-profile
 ```
 
-Then run the same doctor check from the quickstart. If the build dependency is unavailable or too old, supply it through your normal package-management process before trying this route. Do not lower the requirement in `pyproject.toml`.
+Leave out the last option to see the settings and be asked first. When the model is ready, one line with the address appears. Ask it something from a second terminal, with your key:
 
-## Interactive setup
+```text
+curl --noproxy '*' http://127.0.0.1:19080/v1/chat/completions -H 'Authorization: Bearer YOUR-KEY' -H 'Content-Type: application/json' -d '{"model": "my-model", "messages": [{"role": "user", "content": "Hello"}]}'
+```
 
-After installation, open the menu in an interactive terminal. Run in your terminal:
+### Route B: the embedded library, one exact version
+
+Here the model runs inside PLAG IN, without a second server. It works only with the library files of Ollama v0.32.13 (llama.cpp b10380) in `/usr/local/lib/ollama`, the Ollama model `qwen2.5:3b` and an NVIDIA card. Every file is compared with a [registered digest](src/plag_in/native_profiles.py), so an older or newer Ollama is refused. Ollama itself does not have to run.
+
+Open the menu. Run in your terminal:
 
 ```text
 .venv/bin/plag-in
 ```
 
-The menu uses the arrow keys and Enter; choose **Exit** or press `q` to close it. Piped or redirected input is not an interactive terminal, and the no-argument command returns usage instead of opening setup.
+**Choose or configure a local model** checks the files and, after you confirm, writes the configuration with a new key. **Start a private test chat** loads the model. After that you can try another model Ollama holds. Run in your terminal:
 
-Choose **Inspect this computer** to view the doctor report. **Choose or configure a local model** recognises the exact registered Qwen2.5 3B model and native bundle at the locations checked by [the setup flow](src/plag_in/setup_flow.py). It is not a general model or runtime installer. If those files do not match, no configuration is written; another GGUF may still be eligible for an explicitly configured unverified trial under [Model admission](#model-admission).
+```text
+.venv/bin/plag-in chat --trial-model NAME:TAG
+```
 
-Configuration replacement, receipt-store creation and native model loading each require confirmation. Review the proposed configuration and requested runtime settings before starting a private test chat. The install check alone is not a reason to approve a load.
+The file must hold a chat template. A trial changes no configuration, and the model stays marked `unverified`.
 
-## Model admission
+## Your own programs
 
-Availability, compatibility and resource admission are separate results.
+- Address: `http://127.0.0.1:19080/v1`, with your key and the alias as the model name.
+- **If your system uses a proxy, set `no_proxy=127.0.0.1` for your own programs.** Otherwise they may hand the text and the key to the proxy. What PLAG IN itself sends never goes through one.
+- A key is needed unless the configuration says `"auth_mode": "none"` under `security`. With `none`, every program on the computer can use the model, and a page open in your browser may be able to.
+- Ctrl+C in its terminal, or `kill`, ends PLAG IN and the model. `plag-in status` and `plag-in stop` see route A only.
 
-A held local GGUF may be offered as an unverified trial when its bytes resolve safely and the declared resource policy permits a load. This is not a claim that every GGUF architecture, quantisation or template will work.
+## What it provides
 
-The exact registered Qwen2.5 3B profile carries reviewed compatibility evidence. A configuration string cannot create that evidence. The serving path re-derives compatibility from the bytes resolved for the load.
+- `/v1/models` and bounded text subsets of `/v1/chat/completions` and `/v1/responses`, by default for this computer only.
+- Complete digests of the model file and, on route B, of every library file, checked before loading.
+- Receipts in a hash-chained store, with a checker: `plag-in receipt --check-chain --state-dir state`.
+- Limits on request size, answer length, memory and swap.
 
-Model self-description is not identity evidence. PLAG IN reports the local alias, complete model digest and recorded metadata instead.
+On route B, `tools`, a `tool_choice` that asks for one, `response_format` other than text, `stop` and `n` above 1 are refused by name. On route A they go to `llama-server` unchanged. A field PLAG IN does not know has no effect on route B. The [client interface](CLIENT_INTERFACE.md) has the details.
 
-## API boundary
+PLAG IN is not a model distributor, chat application, agent framework, browser security boundary or substitute for operating-system isolation. Setup writes one key for all your programs, and there is no Host or Origin check.
 
-PLAG IN exposes authenticated loopback routes for:
+## Tested and unverified models
 
-- `/v1/models`;
-- a bounded `/v1/chat/completions` text subset;
-- a bounded `/v1/responses` text subset;
-- status and capability documents used by the local operator flow.
+Only the exact Qwen2.5 3B file on route B is marked `tested`. Every other model is `unverified`, also after it has answered: a good answer is not a review. What a model says about itself is no evidence of what it is; PLAG IN reports the alias, the digest and the metadata of the file instead.
 
-Unsupported features are refused by name rather than silently ignored. PLAG IN does not execute tools or create an agent loop.
+## Historical evidence (0.1.0a2)
 
-The current alpha uses a generated local API key. Per-client identities and least-privilege key scopes are not implemented in `0.1.0a4`. Browser-origin and Host-header hardening are also not claimed.
+On 2026-08-29 one outcome was recorded for each of 27 held models, N = 27: 5 answered, 20 were refused by the memory rule, 1 was a duplicate and 1 was remote only. That was route B with real models. Codex CLI and Claude Code need more than the text subsets and did not work. The [verification boundary](docs/VERIFICATION.md) has the full results and what was not measured.
+
+## Offline installation
+
+Use this when `setuptools` 68 or newer is already installed for your Python 3.14. Start in a fresh checkout without `.venv`. Run in your terminal:
+
+```text
+python3 -m venv --system-site-packages .venv
+.venv/bin/python -c "import setuptools; print(setuptools.__version__)"
+.venv/bin/python -m pip install --no-index --no-build-isolation .
+```
+
+The second line must print 68 or more.
 
 ## Verify
 
-From the source checkout root, run the full synthetic suite. Installation is not required: `PYTHONPATH=src` makes the source-layout package importable. Run in your terminal:
+The tests take about two minutes and need no model and no installation. They use stand-ins and open ports on this computer. Run in your terminal:
 
 ```text
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src python3 -W error::ResourceWarning -m unittest discover -s tests -t .
 ```
 
-The suite uses fixture engines and native doubles. Some tests bind loopback ports. A sandbox that denies socket creation cannot run those tests; report that restriction separately, without skipping tests or treating a partial run as a full pass. Plain discovery from an uninstalled checkout without `PYTHONPATH=src` cannot import the package.
-
-View the standalone receipt verifier's arguments. Run in your terminal:
+The receipt checker also works alone. Run in your terminal:
 
 ```text
 python3 tools/verify_inference_receipts.py --help
 ```
 
-See [product specification](PRODUCT_SPEC.md), [client interface](CLIENT_INTERFACE.md), [verification boundary](docs/VERIFICATION.md), [security policy](SECURITY.md) and [release notes](RELEASE_NOTES.md).
+More: [product specification](PRODUCT_SPEC.md), [client interface](CLIENT_INTERFACE.md), [verification boundary](docs/VERIFICATION.md), [security policy](SECURITY.md) and [release notes](RELEASE_NOTES.md).
 
 ## Licence
 

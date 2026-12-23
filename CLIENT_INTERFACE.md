@@ -15,7 +15,7 @@ Purpose: let a UI, harness or application use PLAG IN through a stable protocol 
 | metadata-only inference receipts | memory and personalisation |
 | typed transport and engine failures | approval of consequential actions |
 
-PLAG IN transports tool-call fields when the selected model and endpoint support them. It never executes a tool. It does not decide whether a tool call is safe, correct or authorised.
+PLAG IN transports tool-call fields on the `llama-server` route only. The embedded route refuses them by name. It never executes a tool. It does not decide whether a tool call is safe, correct or authorised.
 
 ## 2. Connection contract
 
@@ -33,6 +33,8 @@ base_url=http://127.0.0.1:<port>/v1
 api_key=<scoped-local-key>
 model=<authorised-alias>
 ```
+
+A client that follows `http_proxy` needs `no_proxy=127.0.0.1`, or it hands the text and the key to the proxy.
 
 The current tested wire protocol is the Chat Completions v1 subset. The setup menu can start the bounded harness gateway and display a vendor-neutral endpoint card. A non-loopback address requires authentication and an explicit serving mode.
 
@@ -58,6 +60,8 @@ Capability-gated endpoints:
 An endpoint is marked `tested` only when every authorised served alias reports that endpoint as tested by its adapter. A mixed set reports the weakest shared evidence state. PLAG IN returns a typed unsupported-capability error instead of silently translating an untested field.
 
 Both request protocols reach one generation path. Neither is ranked above the other in the capability document, the status document or the interactive menus, and neither reads the client's name, user-agent or executable to decide how a request is handled. Each publishes its exact implemented subset under `protocol_subsets` in the capability document, so a client learns what is supported without probing for it by failure.
+
+On Chat Completions the embedded route reads `max_completion_tokens` as `max_tokens`. It refuses `tools`, a `tool_choice` that asks for one, `response_format` other than text, a filled `stop` and `n` above 1 with a typed unsupported-capability error naming the field. Any other field outside `supported_fields` has no effect there. The `llama-server` route passes every field on unchanged. When `llama-server` refuses a request with a 4xx status, the client receives that status and the engine's reason under the type `backend_refused`.
 
 ### 3.1 Responses subset
 
@@ -138,14 +142,12 @@ Keys are displayed once. Configuration exports omit secrets unless the operator 
 ## 8. Configuration export
 
 ```text
-plag-in connect --format manual
-plag-in connect --format openai-env
-plag-in connect --format env
-plag-in connect --format json
-plag-in connect --format curl
+plag-in connect --base-url http://127.0.0.1:19080/v1 --model my-model --format manual
 ```
 
-`manual` reports local transport, protocol, base URL, authentication header and model alias without presenting a vendor preset as the gateway boundary. The optional OpenAI-style environment form states that it addresses the local loopback gateway and has no remote provider. These commands print connection material. They do not edit a harness. Harness-specific recipes live outside the core under `integrations/` and contain configuration only.
+The other formats are `openai-env`, `env`, `json` and `curl`.
+
+`manual` reports local transport, protocol, base URL, authentication header and model alias without presenting a vendor preset as the gateway boundary. The optional OpenAI-style environment form states that it addresses the local loopback gateway and has no remote provider. These commands print connection material. They do not edit a harness.
 
 ## 9. Harness evidence order and labels
 

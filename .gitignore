@@ -7,3 +7,5 @@ build/
 dist/
 *.log
 *.jsonl
+/config.json
+/state/

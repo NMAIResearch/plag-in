@@ -1,3 +1,44 @@
+# PLAG IN 0.1.0a5
+
+## The fault to know about
+
+**With `http_proxy` set, earlier versions sent your prompt and the local key to the proxy.** The private test chat did so while its screen said "Remote provider: absent". The forward to `llama-server`, both health checks and the `curl` line that `connect` prints did the same. We found this in `0.1.0a4` and saw calls of the same kind in earlier versions, so treat every version before `0.1.0a5` as affected.
+
+- If you never had a proxy set, nothing went out this way.
+- If you had one, write a new key into the configuration. The old one was sent too.
+- Your own programs may do the same with local addresses. Set `no_proxy=127.0.0.1` for them.
+
+What PLAG IN sends to this computer now never goes through a proxy.
+
+## Other changes
+
+You may have to act on these:
+
+- A configuration without `security.auth_mode` now needs an API key. Before, it ran open. `serve`, `chat` and `gateway` stop before loading when no key fits the alias. To run without a key, write `"auth_mode": "none"`.
+- `status` and `stop` answer `no_record` in place of `not_running` when they know nothing. They see `llama-server` sessions only.
+- On the embedded route, Chat Completions refuses `tools`, a `tool_choice` that asks for one, `response_format` other than text, a filled `stop` and `n` above 1 by name. Before, it dropped them in silence. `max_completion_tokens` now counts.
+
+Mended:
+
+- A prompt longer than one batch (512 tokens in the configuration that setup writes) ended the whole program. It is now read in slices.
+- A refused message, for example in a full conversation, no longer ends the private chat.
+- `chat --trial-model` and `gateway --trial-model` work with the configuration that setup writes. Before, they loaded the model and then stopped.
+- An answer from `llama-server` may take 120 seconds, as on the embedded route. The limit was 30. When `llama-server` refuses a request, its own status and reason reach the client.
+- Half an emoji, a NUL character, an accent in the key, very large numbers and very deep nesting get a typed answer. Before, the connection closed, or the message was cut without a word.
+- `kill` on `serve`, `chat` or `gateway` ends the model and the gateway too. Before, both ran on. Ctrl+C no longer prints a traceback after `serve`.
+- An engine that ends during the start is reported at once.
+- Setup names the library version it needs. The model list says beforehand when it has to read large files whole.
+- When a receipt store is refused, the message names the way to a new one.
+- README, specification and client interface: commands that work as written, what you need, and no references to files that are not here.
+
+## Verification boundary
+
+The suite passed 852 of 852 tests, N = 852, on 2026-12-23. For `0.1.0a4` it was 808 of 808. Three older tests relied on the open default and now state `none`. One expected `not_running` and now expects `no_record`.
+
+All of this is synthetic. No model, no `llama-server` and no native library was run for this version, and a stand-in replaced `systemd-run`. Route A of the README has only been run with the stand-in engine. The live results below remain specific to `0.1.0a2`.
+
+---
+
 # PLAG IN 0.1.0a4
 
 ## Changes

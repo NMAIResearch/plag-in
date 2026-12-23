@@ -1,10 +1,14 @@
 # Security policy
 
-PLAG IN `0.1.0a4` is an experimental source alpha. Do not use it for sensitive or production workloads.
+PLAG IN `0.1.0a5` is an experimental source alpha. Do not use it for sensitive or production workloads.
 
 ## Supported scope
 
 Security fixes are considered for the current alpha source. Linux is the only tested platform. No stability or response-time commitment is offered.
+
+## Known fault in earlier versions
+
+Up to and including `0.1.0a4`, PLAG IN sent the prompt and the local key to the proxy when `http_proxy` was set. Use `0.1.0a5`. If you ran an earlier version with a proxy set, write a new key into the configuration.
 
 ## Reporting
 
@@ -14,7 +18,8 @@ Do not include model weights, private prompts, credentials or unrelated personal
 
 ## Implemented controls
 
-- The gateway binds to loopback and requires an API key.
+- The gateway binds to loopback. It requires an API key unless the configuration says `auth_mode` `none`, and does not start without one.
+- Requests PLAG IN sends to its own gateway and engine never go through a proxy.
 - Configuration, model loading and receipt-store creation require explicit operator actions.
 - Remote fallback is absent.
 - Model identity derives from complete local bytes, not from a tag or model response.
@@ -22,14 +27,17 @@ Do not include model weights, private prompts, credentials or unrelated personal
 - Bounded GGUF metadata inspection runs without retaining tensor data.
 - Request bodies, generated tokens, memory, swap and concurrency are bounded.
 - Receipts retain no prompt, response or digest derived from either.
-- Unsupported protocol features are refused rather than ignored.
+- Tools, structured output, stop texts and several answers at once are refused by name where the engine cannot do them. The [client interface](CLIENT_INTERFACE.md) lists them for each route.
 - Historical receipt stores are preserved rather than rewritten during schema migration.
 
 ## Boundary and unassessed risks
 
 - Loopback binding and API-key authentication are application controls. They are not an operating-system firewall.
+- Other programs may follow `http_proxy` for local addresses. Set `no_proxy=127.0.0.1` for programs that talk to PLAG IN.
+- With `auth_mode` `none`, any program on the computer can use the model, and a web page open in a browser may be able to.
 - The alpha does not claim complete Host-header, DNS-rebinding, browser-origin or CORS protection.
 - One generated key authorises the local API. Per-client identities and least-privilege scopes are not implemented.
+- On the `llama-server` route the model file is read by the `llama-server` you installed. Keep it current: llama.cpp has published [security advisories](https://github.com/ggml-org/llama.cpp/security/advisories) for reading GGUF files.
 - A valid GGUF structure is not evidence that a model is benign. Untrusted bytes still reach native code if the operator confirms a load.
 - Native libraries execute in the gateway process and can terminate or corrupt it.
 - A registered native digest establishes exact identity, not absence of vulnerabilities.

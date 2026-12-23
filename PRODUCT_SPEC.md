@@ -45,13 +45,13 @@ Locality controls cover binding, authentication, external routes, remote fallbac
 ### 2.1 Existing model
 
 ```text
-plag-in inspect
-plag-in serve <model-alias>
+plag-in inspect --config config.json
+plag-in serve --config config.json --alias my-model --model-path /path/to/model.gguf --engine-port 19081 --state-dir state
 ```
 
 By default `inspect` inspects only the models declared by the configured profiles: it resolves and hashes exactly those profile models under the same containment and Ollama manifest-to-blob identity checks as `serve`, and does not enumerate or hash unrelated held models. The explicit `--all-models` option requests the full inventory scan of every held GGUF and Ollama model under the configured roots. Both outputs state their scope (`configured_profiles` or `all_models`).
 
-The setup menu uses a separate quick inventory for model selection. It reads manifest identity, declared size and blob presence without hashing the weight bytes. This quick inventory is visibility evidence only. Selection does not promote an unverified model into the compatibility-tested set. `inspect --all-models` remains the explicit complete-hash operation.
+The setup menu uses a separate quick inventory for model selection. For Ollama models it reads manifest identity, declared size and blob presence without hashing the weight bytes. A GGUF file under `model_roots` and the file of a profile labelled `tested` are read whole, which the menu says before it starts. This quick inventory is visibility evidence only. Selection does not promote an unverified model into the compatibility-tested set. `inspect --all-models` remains the explicit complete-hash operation.
 
 `inspect` reports:
 
@@ -73,16 +73,17 @@ The setup menu uses a separate quick inventory for model selection. It reads man
 - require confirmation if a requested client binding leaves loopback for an approved private network;
 - launch an argument array without a shell;
 - bind to loopback by default;
+- require an API key unless the configuration says `auth_mode` `none`, and stop before loading when there is no key for the alias;
 - refuse unauthenticated non-loopback binding;
 - write a session receipt.
 
 ### 2.2 Missing model
 
 ```text
-plag-in recommend
+plag-in recommend --catalogue catalogue.json --task chat --memory-gb 8
 ```
 
-The command asks for task, available memory, preferred speed or quality, context requirement and licence constraint. It returns no more than three options.
+The command takes task, available memory, preferred speed or quality, context requirement and licence constraint. It returns no more than three options.
 
 Each option records:
 
@@ -100,8 +101,8 @@ Recommendation never downloads. Download is a separate explicit command and must
 ### 2.3 Verify locality and reproducibility
 
 ```text
-plag-in verify
-plag-in receipt <request-id>
+plag-in verify --config config.json
+plag-in receipt --request-id REQUEST_ID --state-dir state
 ```
 
 `verify` checks the active enforcement level, network binding, configured local routes, running child process, engine version, model hash status and logging policy. It must distinguish a measured control from a declared setting.
@@ -127,7 +128,7 @@ Prompt and response content are not retained by default.
 Receipt schema version 5 is the current write version. Versions 2, 3 and 4 remain readable under their documented historical integrity rules and are never rewritten. A store holding a pre-version-5 record refuses a version 5 append and names the operator action:
 
 ```text
-plag-in receipt --initialise-current-store
+plag-in receipt --initialise-current-store --state-dir state
 ```
 
 That command creates a current-schema store beside the existing one, leaving the existing store and its checkpoint byte-identical. Both paths and their roles are reported by `plag-in status` and by every `plag-in receipt` check.
@@ -183,8 +184,8 @@ The guarantee is stated against cooperating PLAG IN processes. Two locks carry i
 Two receipt checks exist and report different things:
 
 ```text
-plag-in receipt --check-chain
-plag-in receipt --check-conformance
+plag-in receipt --check-chain --state-dir state
+plag-in receipt --check-conformance --state-dir state
 ```
 
 `--check-chain` reports storage integrity: the HMAC chain, the authenticated checkpoint and canonical storage, under the scope label `chain_checkpoint_storage`. It is not a conformance result and does not report a field named `valid`. `--check-conformance` runs every mandatory rule of the Inference Receipt Specification against the current store and reports the conformance level assessed, the errors and the checks it left unassessed.
@@ -197,7 +198,7 @@ Where no receipt store exists, both checks and a lookup by request identifier cr
 
 Three axes are kept apart, and a refusal always names which one refused (D-021).
 
-**Availability** is whether the complete model bytes are held on this computer: `local_complete`, `local_incomplete` or `remote_only`. Names and sizes are read from manifests and file lengths, so listing the inventory hashes no weight file. A manifest declaring no local model layer is `remote_only`. A declared blob that is absent, escapes the store, or whose length disagrees with its manifest is `local_incomplete`. So is a manifest whose declared digest is not exactly `sha256:` followed by 64 lowercase hexadecimal characters: such a manifest cannot bind a complete identity even when a file matching its malformed name exists. One validator applies that syntax across the full inventory, the quick summary and manifest-bound path resolution. The three surfaces refuse it differently and deliberately. The full held-model inventory keeps the entry visible as `local_incomplete` with reason `manifest_digest_malformed`, because that inventory is what an operator reads to learn why an entry cannot be started. The quick summary and manifest-bound resolution return no entry at all, as they do for any other unusable manifest layer, because neither is a completeness report. Absent bytes are never reported as an unsupported model, and no entry is dropped from the inventory for being unstartable: it stays visible with the reason.
+**Availability** is whether the complete model bytes are held on this computer: `local_complete`, `local_incomplete` or `remote_only`. Names and sizes of Ollama models are read from manifests and file lengths, so listing them hashes no weight file. A GGUF file under `model_roots` is hashed whole when it is listed. A manifest declaring no local model layer is `remote_only`. A declared blob that is absent, escapes the store, or whose length disagrees with its manifest is `local_incomplete`. So is a manifest whose declared digest is not exactly `sha256:` followed by 64 lowercase hexadecimal characters: such a manifest cannot bind a complete identity even when a file matching its malformed name exists. One validator applies that syntax across the full inventory, the quick summary and manifest-bound path resolution. The three surfaces refuse it differently and deliberately. The full held-model inventory keeps the entry visible as `local_incomplete` with reason `manifest_digest_malformed`, because that inventory is what an operator reads to learn why an entry cannot be started. The quick summary and manifest-bound resolution return no entry at all, as they do for any other unusable manifest layer, because neither is a completeness report. Absent bytes are never reported as an unsupported model, and no entry is dropped from the inventory for being unstartable: it stays visible with the reason.
 
 **Compatibility** is `tested`, `unverified` or `unsupported`. `tested` requires an exact reviewed profile bound to an exact model identity, and nothing else confers it: not discovering a manifest, not parsing a GGUF file, not completing a trial, and not answering a request. `unsupported` requires a named structural or architectural reason read from the complete local bytes, such as a file that is not GGUF, a GGUF version this reader does not parse, or a file declaring no chat template. A model the host cannot currently fit is not `unsupported`.
 
@@ -253,7 +254,7 @@ No level establishes what an unmeasured process did outside the recorded interva
 
 ### 4.2 MVP implementation
 
-The private MVP uses Python 3.14 and the standard library where practical because the current workstation has Python 3.14.7 and no Go or Rust toolchain. The operator entry point remains `plag-in`. A later distribution assessment may replace the prototype with a compiled single binary. No single-binary distribution claim applies to the MVP.
+PLAG IN needs Python 3.14 or newer and nothing beyond its standard library at run time. The operator entry point is `plag-in`. It is not distributed as a single binary.
 
 The setup menu's private test chat is a bounded pre-release usability and connection check. It is not a conversation product, stored chat service or harness. The harness path starts the same bounded local gateway and exposes transport, protocol, base URL, scoped key and model alias. Harness configuration and workflow remain outside PLAG IN.
 
@@ -267,7 +268,7 @@ The target architecture has one client-facing PLAG IN listener and no private ba
 
 The MVP chat route remains text-only. Structured image, audio and video content is refused before native inference. The embedded adapter does not implement URL resolution, remote model loading or file retrieval from request content. Plain URL text inside an ordinary string remains text.
 
-The current Python implementation still contains a direct `llama-server` worker adapter. It is a transitional reference implementation and baseline. It does not satisfy the embedded target until the adapter, native dependency and failure-path tests in `EMBEDDED_LIBLLAMA_PLAN.md` pass.
+The current Python implementation also contains a direct `llama-server` worker adapter. It is a transitional reference implementation. It does not satisfy the embedded target, because the engine is a second process with a loopback listener of its own. That listener has its own key.
 
 High-throughput inference systems are not part of the MVP route. A project called a server may still run locally, but local execution does not establish offline operation, absence of telemetry or a complete dependency identity. D-012 permits a later runtime only after its complete offline package, dependencies, network behaviour and effective settings pass the same identity, locality and receipt contract. PLAG IN does not route private inference to a supplier-hosted endpoint.
 
@@ -347,5 +348,3 @@ The MVP proceeds beyond private trial only if it demonstrates all of the followi
 4. A receipt associates each successful request identifier with an exact weight digest, and with the declared runtime state where the emitting adapter reports one, under a local HMAC. The runtime blocks are optional in the portable specification, and a receipt carrying none of them is still conforming at its level. It does not bind response content.
 5. The deterministic acceptance suite passes.
 6. The comparison against direct `llama-server` and llama-swap identifies a material operational advantage.
-
-If item 6 fails, retain the work as an internal integration profile rather than a separate product.
