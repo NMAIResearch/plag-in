@@ -7,11 +7,11 @@ never triggers an implicit download.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import re
 import secrets
-import shlex
 import shutil
 import signal
 import stat
@@ -659,8 +659,11 @@ def _start_embedded_session(
     return _EmbeddedSession(alias, server, embedded, context, receipts)
 
 
-def _profile_api_key(config, alias: str) -> str | None:
-    """The key a client needs for `alias`. Asked before a model loads, not after."""
+def _profile_api_key(config, alias: str, endpoint: str | None = None) -> str | None:
+    """The key a client needs for `alias`. Asked before a model loads, not after.
+
+    `endpoint` is the one place the caller will ask; without it either will do.
+    """
     if config.security.auth_mode == "none":
         return None
     if not config.security.api_keys:
@@ -669,11 +672,12 @@ def _profile_api_key(config, alias: str) -> str | None:
             "under security.api_keys, or write security.auth_mode \"none\" to run without a key"
         )
     for key in config.security.api_keys:
-        if key.can_ask() and (not key.aliases or alias in key.aliases):
+        if key.can_ask(endpoint) and (not key.aliases or alias in key.aliases):
             return key.secret
+    missing = endpoint or "both chat_completions and responses"
     raise ConfigurationError(
         f"no API key permits this alias: {alias}. A key that has expired, or whose endpoints "
-        "leave out both chat_completions and responses, does not count",
+        f"leave out {missing}, does not count",
         alias=alias,
     )
 
@@ -874,6 +878,7 @@ def _prepare_trial(
     trial_alias: str | None,
     input_fn: Callable[[str], str],
     output: TextIO,
+    endpoint: str | None = None,
 ):
     """Admit or refuse one unverified held model, without persisting anything.
 
@@ -909,6 +914,7 @@ def _prepare_trial(
         Path(record["identity"]["path"]),
         engine_name,
         entry.tag,
+        endpoint,
     )
     _print_trial_disclosure(record, alias, output)
     if not confirm_action(
@@ -935,13 +941,15 @@ def run_private_chat(
     config = load_config_file(config_path)
     trial_record = None
     if trial_model is not None:
-        prepared = _prepare_trial(config, trial_model, trial_alias, input_fn, output)
+        prepared = _prepare_trial(
+            config, trial_model, trial_alias, input_fn, output, endpoint="chat_completions"
+        )
         if prepared is None:
             return 0
         config, alias, profile, trial_record = prepared
     else:
         alias, profile = _select_tested_profile(config, input_fn, output)
-    api_key = _profile_api_key(config, alias)
+    api_key = _profile_api_key(config, alias, "chat_completions")
     identity = resolve_contained_model(
         profile.model_path, list(config.model_roots), config.ollama_manifest_root
     )
@@ -1343,6 +1351,16 @@ def _bounded_command(raw_argv: list[str]) -> list[str]:
     ]
 
 
+def _kill_with_children(pid: int) -> None:
+    """End the inner process at once, and the engine it started, which would run on alone."""
+    with contextlib.suppress(OSError):
+        children = Path(f"/proc/{pid}/task/{pid}/children").read_text(encoding="ascii").split()
+        os.kill(pid, signal.SIGKILL)
+        for child in children:
+            with contextlib.suppress(OSError):
+                os.kill(int(child), signal.SIGKILL)
+
+
 def _launch_bounded_command(raw_argv: list[str]) -> int:
     """Run the command inside its memory limits and end it properly.
 
@@ -1358,8 +1376,8 @@ def _launch_bounded_command(raw_argv: list[str]) -> int:
             try:
                 return process.wait(timeout=_CLOSE_TIMEOUT_S)
             except (KeyboardInterrupt, subprocess.TimeoutExpired):
-                process.kill()
-                raise
+                _kill_with_children(process.pid)
+                raise KeyboardInterrupt from None  # main() ends every stop with one word
         finally:
             signal.signal(signal.SIGTERM, previous)
 
@@ -1721,16 +1739,17 @@ def cmd_serve(args: argparse.Namespace) -> dict:
     # `serve` is a foreground command: the gateway thread is a daemon and
     # would die the instant this function returns, orphaning the engine
     # child. Print the startup line immediately, then block until the
-    # operator interrupts, shutting both down cleanly on the way out.
-    startup_info = {
-        "alias": args.alias,
-        "engine_pid": session.pid,
-        "gateway_base_url": server.base_url,
-        "locality_level": context.locality_level(),
-        "runtime_profile": runtime_receipt_profile,
-    }
-    print(json.dumps(startup_info, sort_keys=True), flush=True)
+    # operator interrupts, shutting both down cleanly on the way out. A stop
+    # can also come while the line is printed, so that is inside too.
     try:
+        startup_info = {
+            "alias": args.alias,
+            "engine_pid": session.pid,
+            "gateway_base_url": server.base_url,
+            "locality_level": context.locality_level(),
+            "runtime_profile": runtime_receipt_profile,
+        }
+        print(json.dumps(startup_info, sort_keys=True), flush=True)
         while True:
             time.sleep(0.5)
     except KeyboardInterrupt:

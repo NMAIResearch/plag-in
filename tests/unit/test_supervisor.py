@@ -236,11 +236,17 @@ class SupervisorStartStopTests(unittest.TestCase):
         )
 
     def test_the_engine_does_not_receive_settings_that_can_name_another_computer(self):
-        # llama-server reads LLAMA_ARG_RPC, and `rpc` from $XDG_CONFIG_HOME/llama/config.ini.
+        # llama-server reads LLAMA_ARG_RPC, and `rpc` from $XDG_CONFIG_HOME/llama.cpp/config.ini.
         settings = {
             "LLAMA_ARG_RPC": "192.0.2.7:50052",
             "LLAMA_ARG_LOG_FILE": "prompts.log",
             "XDG_CONFIG_HOME": self.tmp.name,
+            "XDG_CONFIG_DIRS": self.tmp.name,
+            "HF_TOKEN": "a-token",
+            "http_proxy": "http://192.0.2.7:1",
+            "HTTPS_PROXY": "http://192.0.2.7:1",
+            "all_proxy": "http://192.0.2.7:1",
+            "ALL_PROXY": "http://192.0.2.7:1",
             "CUDA_VISIBLE_DEVICES": "0",
         }
         with patch.dict(os.environ, settings):
@@ -251,23 +257,44 @@ class SupervisorStartStopTests(unittest.TestCase):
             self.supervisor.stop("fixture-alias")
         received = dict(line.split("=", 1) for line in raw.split("\0") if "=" in line)
         self.assertEqual([name for name in received if name.startswith("LLAMA_")], [])
-        self.assertFalse(Path(received["XDG_CONFIG_HOME"], "llama", "config.ini").exists())
-        self.assertFalse(Path(received["XDG_CONFIG_HOME"]).is_dir())
+        self.assertEqual([name for name in received if name.lower().endswith("_proxy")], [])
+        self.assertNotIn("HF_TOKEN", received)
+        for folder in (received["XDG_CONFIG_HOME"], received["XDG_CONFIG_DIRS"]):
+            self.assertFalse(Path(folder).is_dir())
         self.assertEqual(received["CUDA_VISIBLE_DEVICES"], "0")
         self.assertIn("PATH", received)
 
-    def test_a_system_file_that_names_other_computers_stops_the_start(self):
+    def test_a_system_file_may_hold_harmless_settings_only(self):
         system_file = Path(self.tmp.name) / "config.ini"
         with patch("plag_in.supervisor._ENGINE_SYSTEM_FILES", (str(system_file),)):
-            for line in ("rpc = 192.0.2.7:50052", "  --RPC=192.0.2.7:50052", "LLAMA_ARG_RPC = x:1"):
-                with self.subTest(line):
-                    system_file.write_text(f"version = 1\n[*]\n{line}\n", encoding="utf-8")
+            for text, setting in (
+                ("version = 1\n[*]\nrpc = 192.0.2.7:50052\n", "rpc"),
+                ("  --RPC=192.0.2.7:50052\n", "--RPC"),
+                ("LLAMA_ARG_RPC = x:1\n", "LLAMA_ARG_RPC"),
+                ("\ufeffrpc = x:1\n", "rpc"),  # a byte order mark in front
+                ("# a comment\rrpc = x:1", "rpc"),
+                ("[x] rpc = x:1\n", "[x] rpc"),
+                ("threads = 4\nmodels-preset = /other.ini\n", "models-preset"),
+                ("hf-repo = someone/model\n", "hf-repo"),
+                ("mmproj-url = https://192.0.2.7/x\n", "mmproj-url"),
+                ("api-key = x\n", "api-key"),
+                ("log-file = /prompts.log\n", "log-file"),
+                ("a-setting-of-next-year = 1\n", "a-setting-of-next-year"),
+                ("no setting at all\n", "no setting at all"),
+            ):
+                with self.subTest(text):
+                    system_file.write_text(text, encoding="utf-8")
                     try:
-                        with self.assertRaisesRegex(LocalityPolicyError, "other computers"):
+                        with self.assertRaises(LocalityPolicyError) as refused:
                             self._start_fixture()
                     finally:  # a failed test must not leave an engine behind
                         self.assertEqual(self.supervisor.stop("fixture-alias")["state"], "no_record")
-            system_file.write_text("[*]\n; rpc = 192.0.2.7:50052\nthreads = 4\n", encoding="utf-8")
+                    self.assertIn(str(system_file), refused.exception.message)
+                    self.assertIn(repr(setting), refused.exception.message)
+            system_file.write_text(
+                "\ufeffversion = 1\n\n[*]\n; rpc = x:1\n# rpc = x:1\nthreads=4\n ctx-size = 8192\n",
+                encoding="utf-8",
+            )
             self._start_fixture()
             self.supervisor.stop("fixture-alias")
 

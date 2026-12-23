@@ -120,6 +120,76 @@ class StoppingServeTest(unittest.TestCase):
                 self.assertEqual((process.returncode, errors), (130, "Stopped.\n"))
                 self.assertFalse(_alive(int(pid_file.read_text())), "the engine is still running")
 
+    def test_a_stop_while_the_first_line_is_printed_ends_the_engine(self):
+        # The line is out, and the stop comes before `print` has returned.
+        script = (
+            "import builtins, runpy, sys\n"
+            "from plag_in import cli\n"
+            "def printed(*args, **kwargs):\n"
+            "    cli.print = builtins.print\n"
+            "    builtins.print(*args, **kwargs)\n"
+            "    raise KeyboardInterrupt\n"
+            "cli.print = printed\n"
+            "sys.argv.pop(0)\n"
+            "runpy.run_path(sys.argv[0], run_name='__main__')\n"
+        )
+        env = os.environ | {
+            "PLAG_IN_BOUNDED_CHAT": "1",
+            "PYTHONPATH": os.pathsep.join([str(ROOT / "src"), str(ROOT)]),
+        }
+        result = subprocess.run(
+            [sys.executable, "-c", script, COMMAND[1], *self.arguments],
+            env=env, capture_output=True, text=True, timeout=30,
+        )
+        lines = result.stdout.splitlines()
+        engine = json.loads(lines[0])["engine_pid"]
+        try:
+            self.assertFalse(_alive(engine), "the engine is still running")
+        finally:
+            if _alive(engine):
+                os.kill(engine, signal.SIGKILL)
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        self.assertEqual(json.loads(lines[1])["state"], "stopped")
+
+    def test_ctrl_c_ends_a_child_that_does_not_end_and_its_engine_too(self):
+        # The inner process ignores Ctrl+C and has started an engine that does the same.
+        child = (
+            "import signal, subprocess, time\n"
+            "signal.signal(signal.SIGINT, signal.SIG_IGN)\n"
+            "quiet = subprocess.DEVNULL\n"
+            "engine = subprocess.Popen(['sleep', '60'], stdout=quiet, stderr=quiet)\n"
+            "print(engine.pid, flush=True)\n"
+            "time.sleep(60)\n"
+        )
+        script = (
+            "import signal, sys\n"
+            "from plag_in import cli\n"
+            "signal.signal(signal.SIGINT, signal.default_int_handler)\n"
+            "cli._CLOSE_TIMEOUT_S = 0.5\n"
+            "child = sys.argv.pop(1)\n"
+            "cli._bounded_command = lambda _argv: [sys.executable, '-c', child]\n"
+            "sys.exit(cli.main())\n"
+        )
+        for presses in (1, 2):  # wait for the time limit, or press again before it
+            with self.subTest(presses=presses):
+                process = subprocess.Popen(
+                    [sys.executable, "-c", script, child, *self.arguments],
+                    env={k: v for k, v in os.environ.items() if k != "PLAG_IN_BOUNDED_CHAT"}
+                    | {"PYTHONPATH": str(ROOT / "src")},
+                    text=True, start_new_session=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                )
+                self.addCleanup(end_group, process)
+                engine = int(process.stdout.readline())
+                for _ in range(presses):
+                    os.killpg(process.pid, signal.SIGINT)
+                    time.sleep(0.1)
+                self.assertEqual(process.wait(timeout=20), 130)
+                self.assertEqual(process.stderr.read(), "Stopped.\n")
+                deadline = time.monotonic() + 5
+                while _alive(engine) and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                self.assertFalse(_alive(engine), "the engine is still running")
+
     def test_sigterm_to_every_process_ends_all(self):
         self.assert_everything_ends(lambda process: os.killpg(process.pid, signal.SIGTERM))
 

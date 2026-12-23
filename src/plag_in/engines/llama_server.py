@@ -37,6 +37,7 @@ class LlamaServerAdapter(EngineAdapter):
             "--parallel", str(profile.parallel),
             "--temp", str(profile.temperature),
             "--top-p", str(profile.top_p),
+            "--offline",
             "--no-agent",
             "--no-ui-mcp-proxy",
             "--no-ui",

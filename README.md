@@ -24,14 +24,14 @@ There are two routes to a real answer. Both need:
 
 - 20 GiB of RAM free at the moment of the start, also for a small model;
 - a model file of at most 5 GiB;
-- `systemd-run`, which puts the model under a hard memory limit;
+- systemd 253 or newer; its `systemd-run` puts the model under a hard memory limit;
 - if a graphics card is used: an NVIDIA card with `nvidia-smi`, and free card memory of 1.5 times the model file plus 2 GiB, but at least 4 GiB.
 
 PLAG IN refuses to start when one of these is missing. One answer may take 120 seconds. On a slow computer ask for fewer tokens (`max_tokens`).
 
 ### Route A: any GGUF file, with llama-server
 
-You need a GGUF file from a source you trust and a current `llama-server` from [llama.cpp](https://github.com/ggml-org/llama.cpp). This route has been tested with a stand-in engine only, not yet with a real `llama-server`.
+You need a GGUF file from a source you trust and a current `llama-server` from the [releases of llama.cpp](https://github.com/ggml-org/llama.cpp/releases). On 2026-12-23 this route ran with a real `llama-server` (build 11370), but only with a tiny test model that answers nonsense and with a stand-in for `systemd-run`.
 
 Save this as `config.json` and put in your own two paths:
 
@@ -89,8 +89,8 @@ The file must hold a chat template. A trial changes no configuration, and the mo
 
 ## Your own programs
 
-- Address: `http://127.0.0.1:19080/v1`, with your key and the alias as the model name.
-- **If your system uses a proxy, set `no_proxy=127.0.0.1` for your own programs.** Otherwise they may hand the text and the key to the proxy. What PLAG IN itself sends never goes through one.
+- Address on route A: `http://127.0.0.1:19080/v1`, with your key and the alias as the model name. Route B prints its own address.
+- **If your system uses a proxy, set both `no_proxy=127.0.0.1` and `NO_PROXY=127.0.0.1` for your own programs.** Where one is set already, add `,127.0.0.1` to it. Otherwise they may hand the text and the key to the proxy. What PLAG IN itself sends never goes through one.
 - A key is needed unless the configuration says `"auth_mode": "none"` under `security`. With `none`, every program on the computer can use the model, and a page open in your browser may be able to.
 - Ctrl+C in its terminal, or `kill`, ends PLAG IN and the model.
 
@@ -104,12 +104,14 @@ On route A, `stop` ends the model from another terminal, and `status` with the s
 
 - `/v1/models` and bounded text subsets of `/v1/chat/completions` and `/v1/responses`, by default for this computer only.
 - Complete digests of the model file and, on route B, of every library file, checked before loading.
-- Receipts in a hash-chained store, with a checker: `plag-in receipt --check-chain --state-dir state`.
+- Receipts in a hash-chained store, with a checker: `.venv/bin/plag-in receipt --check-chain --state-dir state`.
 - Limits on request size, answer length, memory and swap.
 
-On route B, `tools`, a `tool_choice` that asks for one, `response_format` other than text, `stop`, `n` above 1 and messages with earlier tool calls are refused by name. On route A they go to `llama-server` unchanged. A field PLAG IN does not know has no effect on route B. The [client interface](CLIENT_INTERFACE.md) has the details.
+On `/v1/chat/completions`, route B refuses `tools`, a `tool_choice` that asks for one, `response_format` other than text, `stop`, any `n` but 1 and messages with earlier tool calls by name. Route A hands them to `llama-server` unchanged. On `/v1/responses` both routes refuse tools. A field PLAG IN does not know has no effect on route B. The [client interface](CLIENT_INTERFACE.md) has the details.
 
 PLAG IN is not a model distributor, chat application, agent framework, browser security boundary or substitute for operating-system isolation. Setup writes one key for all your programs, and there is no Host or Origin check.
+
+Two known limits: when `llama-server` ends by itself, `serve` stays open and answers with 502, and `/ready` with 503. And avoid a dollar sign in the names of your folders and files: `systemd-run` may read it as a variable.
 
 ## Tested and unverified models
 
@@ -146,6 +148,10 @@ python3 tools/verify_inference_receipts.py --help
 ```
 
 More: [product specification](PRODUCT_SPEC.md), [client interface](CLIENT_INTERFACE.md), [verification boundary](docs/VERIFICATION.md), [security policy](SECURITY.md) and [release notes](RELEASE_NOTES.md).
+
+## AI assistance and review
+
+Written with AI assistance under the author's direction. Anthropic's Claude Opus 5.6 in Claude Code wrote the changes in this version. Before release, Gemini 4 Neon, a model of Google, read the changes in this version without running them, and then the mends that followed from its reading.
 
 ## Licence
 

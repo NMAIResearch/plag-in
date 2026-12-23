@@ -1,4 +1,4 @@
-"""With `http_proxy` set, nothing PLAG IN sends to this computer may reach the proxy.
+"""What PLAG IN sends to this computer stays here: no proxy gets it, and no redirect moves it.
 
 A local request that goes through a proxy hands the prompt and the local key
 to another computer. Every case runs in a fresh process that starts with the
@@ -14,10 +14,13 @@ import sys
 import tempfile
 import threading
 import unittest
+import urllib.error
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from plag_in.connect import emit
+from plag_in.local_http import open_local
 from tests.support import build_gateway_stack
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -62,6 +65,47 @@ class _RecordingProxy(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     do_GET = do_POST = _answer
+
+
+class _Redirecting(BaseHTTPRequestHandler):
+    """A program on the expected port that sends everybody on to another address."""
+
+    def log_message(self, format, *args):  # noqa: A002 - stdlib signature
+        pass
+
+    def do_POST(self):  # noqa: N802
+        self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        self.send_response(self.server.status)
+        self.send_header("Location", self.server.elsewhere)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    do_GET = do_POST
+
+
+class ARedirectIsNotFollowedTest(unittest.TestCase):
+    def test_neither_a_question_nor_a_prompt_goes_on(self):
+        servers = []
+        for handler in (_RecordingProxy, _Redirecting):
+            server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            self.addCleanup(server.server_close)
+            self.addCleanup(server.shutdown)
+            servers.append(server)
+        other, redirecting = servers
+        other.seen = []
+        redirecting.elsewhere = f"http://127.0.0.1:{other.server_port}/collect"
+        for redirecting.status in (301, 302, 303, 307, 308):
+            for body in (None, b"a private prompt"):
+                with self.subTest(status=redirecting.status, body=body):
+                    request = urllib.request.Request(  # noqa: S310
+                        f"http://127.0.0.1:{redirecting.server_port}/x", data=body
+                    )
+                    with self.assertRaises(urllib.error.HTTPError) as refused:
+                        open_local(request, timeout=5)
+                    refused.exception.close()
+                    self.assertEqual(refused.exception.code, redirecting.status)
+        self.assertEqual(other.seen, [])
 
 
 class LocalRequestsUseNoProxyTest(unittest.TestCase):

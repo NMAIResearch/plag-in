@@ -17,7 +17,7 @@ class LlamaServerAdapterTests(unittest.TestCase):
                 "--ctx-size", "8192", "--n-gpu-layers", "auto", "--threads", "-1",
                 "--batch-size", "2048", "--ubatch-size", "512", "--parallel", "1",
                 "--temp", "0.8", "--top-p", "0.95",
-                "--no-agent", "--no-ui-mcp-proxy", "--no-ui",
+                "--offline", "--no-agent", "--no-ui-mcp-proxy", "--no-ui",
             ],
         )
         self.assertIsInstance(argv, list)

@@ -846,6 +846,8 @@ class GatewayContext:
             raise BackendResponseError(f"backend returned invalid JSON: {exc}") from exc
         if not isinstance(parsed, dict):
             raise BackendResponseError("backend response must be a JSON object")
+        # llama-server puts the whole path of the model file here. A client knows the alias.
+        parsed["model"] = body["model"]
         return parsed
 
 
@@ -874,7 +876,8 @@ def _embedded_chat_body(body: dict) -> dict:
                 "message content holds a NUL character", message_index=index
             )
     for field, harmless in _EMBEDDED_REFUSED_FIELDS.items():
-        if field in body and body[field] not in harmless:
+        # `true` equals 1 in Python and is no number of answers.
+        if field in body and (body[field] not in harmless or body[field] is True):
             raise UnsupportedCapabilityError(
                 f"'{field}' is not supported by the embedded engine", field=field
             )
@@ -919,10 +922,17 @@ def _buffered_event_stream(response: dict) -> BufferedEventStream:
         if not isinstance(choice, dict) or not isinstance(choice.get("message"), dict):
             raise BackendResponseError("backend response choice is invalid for streaming")
         index = choice.get("index", position)
+        delta = dict(choice["message"])
+        if isinstance(delta.get("tool_calls"), list):
+            # A client puts the pieces of a streamed call together by this number.
+            delta["tool_calls"] = [
+                {"index": number, **call} if isinstance(call, dict) else call
+                for number, call in enumerate(delta["tool_calls"])
+            ]
         content_choices.append(
             {
                 "index": index,
-                "delta": dict(choice["message"]),
+                "delta": delta,
                 "finish_reason": None,
             }
         )

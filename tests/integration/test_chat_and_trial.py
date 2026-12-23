@@ -183,6 +183,31 @@ class KeyByDefaultTest(WrittenConfigurationCase):
                 self.assertIn("model> answer to one", text)
                 _FakeEmbedded.instances = []
 
+    def test_the_chat_takes_a_key_that_may_chat(self):
+        good = self.data["security"]["api_keys"][0]
+        other = {**good, "id": "r", "secret": "for-responses", "endpoints": ["responses"]}
+        for limits in ({}, {"endpoints": ["chat_completions"]}):
+            with self.subTest(limits):
+                self.data["security"]["api_keys"] = [other, {**good, **limits}]
+                self.write()
+                text = self.run_command(cli.run_private_chat, "y", "one", "/exit")
+                self.assertIn("model> answer to one", text)
+        # The trial model goes to the key that can chat, not to the first one.
+        self.data["security"]["api_keys"] = [
+            {**other, "aliases": ["x"]}, {**good, "aliases": ["y"]}
+        ]
+        self.write()
+        text = self.run_command(
+            cli.run_private_chat, "y", "y", "one", "/exit", trial_model="other:latest"
+        )
+        self.assertIn("model> answer to one", text)
+        _FakeEmbedded.instances = []
+        self.data["security"]["api_keys"] = [other]
+        self.write()
+        with self.assertRaisesRegex(ConfigurationError, "leave out chat_completions, does not"):
+            self.run_command(cli.run_private_chat, "y")
+        self.assertEqual(_FakeEmbedded.instances, [])
+
     def test_a_key_for_responses_alone_may_serve(self):
         self.data["security"]["api_keys"][0]["endpoints"] = ["responses"]
         config = load_config(self.data)

@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from plag_in.errors import BackendUnavailableError, RequestCancelledError
-from plag_in.gateway import MAX_CONCURRENT_CHAT_REQUESTS
+from plag_in.gateway import MAX_CONCURRENT_CHAT_REQUESTS, _buffered_event_stream
 from plag_in.identity import RUNTIME_SOURCE_SCOPE
 from tests.support import build_gateway_stack
 
@@ -521,8 +521,29 @@ class BufferedStreamFidelityTests(unittest.TestCase):
         ]
 
     def test_tool_call_fields_supplied_by_the_backend_survive_the_stream(self):
-        events = self._events()
-        self.assertIn("tool_calls", events[0]["choices"][0]["delta"])
+        call = self._events()[0]["choices"][0]["delta"]["tool_calls"][0]
+        self.assertEqual((call["index"], call["function"]["name"]), (0, "not_executed"))
+
+    def test_the_answer_names_the_alias_and_not_the_path_of_the_model_file(self):
+        self.assertEqual({event["model"] for event in self._events()}, {"fixture-alias"})
+        status, answer = _post(
+            self.stack.server.base_url, "/v1/chat/completions",
+            {"model": "fixture-alias", "messages": [{"role": "user", "content": "hello"}]},
+        )[:2]
+        self.assertEqual((status, answer["model"]), (200, "fixture-alias"))
+
+    def test_every_streamed_tool_call_has_its_index(self):
+        def streamed(calls):
+            message = {"role": "assistant", "content": None, "tool_calls": calls}
+            stream = _buffered_event_stream({"choices": [{"index": 0, "message": message}]})
+            first = json.loads(stream.data.split(b"\n\n")[0][len(b"data: "):])
+            self.assertEqual(message["tool_calls"], calls)  # the answer itself is not changed
+            return first["choices"][0]["delta"]["tool_calls"]
+
+        self.assertEqual(
+            streamed([{"id": "a"}, {"id": "b"}]), [{"index": 0, "id": "a"}, {"index": 1, "id": "b"}]
+        )
+        self.assertEqual(streamed([{"index": 7, "id": "a"}]), [{"index": 7, "id": "a"}])
 
     def test_the_content_event_precedes_the_finish_event(self):
         events = self._events()

@@ -148,10 +148,11 @@ class ApiKey:
             and datetime.now(timezone.utc) >= parse_utc_timestamp(self.expiry)
         )
 
-    def can_ask(self) -> bool:
-        """Not expired, and allowed to ask a model for an answer."""
+    def can_ask(self, endpoint: str | None = None) -> bool:
+        """Not expired, and allowed to ask a model for an answer: at `endpoint`, or at either."""
+        useful = {endpoint} if endpoint else {"chat_completions", "responses"}
         return not self.expired() and (
-            not self.endpoints or not {"chat_completions", "responses"}.isdisjoint(self.endpoints)
+            not self.endpoints or not useful.isdisjoint(self.endpoints)
         )
 
 
@@ -368,6 +369,7 @@ def with_trial_profile(
     model_path: Path,
     engine: str,
     display_name: str,
+    endpoint: str | None = None,
 ) -> GatewayConfig:
     """Return a copy carrying one ephemeral unverified profile.
 
@@ -376,8 +378,9 @@ def with_trial_profile(
     computer is configured to serve (D-021). The returned profile is always
     `unverified`, so no trial can promote a model, and an alias already
     declared in the configuration is refused rather than shadowed. When every
-    key that works is limited to some aliases, the first of them is given the
-    trial alias too, or nobody could use the trial. The others keep their limit.
+    key that works (at `endpoint`, if one is named) is limited to some aliases,
+    the first of them is given the trial alias too, or nobody could use the
+    trial. The others keep their limit.
     """
     validate_alias(alias)
     if alias in config.profiles:
@@ -396,7 +399,7 @@ def with_trial_profile(
         compatibility_status="unverified",
     )
     api_keys = list(config.security.api_keys)
-    working = [index for index, key in enumerate(api_keys) if key.can_ask()]
+    working = [index for index, key in enumerate(api_keys) if key.can_ask(endpoint)]
     if working and all(api_keys[index].aliases for index in working):
         first = api_keys[working[0]]
         api_keys[working[0]] = replace(first, aliases=(*first.aliases, alias))

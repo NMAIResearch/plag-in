@@ -10,7 +10,7 @@ Security fixes are considered for the current alpha source. Linux is the only te
 
 Up to and including `0.1.0a4`, PLAG IN sent the prompt and the local key to the proxy when `http_proxy` was set. Use `0.1.0a5`. If you ran an earlier version with a proxy set, write a new key into the configuration.
 
-On the `llama-server` route, the same versions also passed on every `LLAMA_ARG_` variable and let `llama-server` read its `config.ini` files. With `LLAMA_ARG_RPC` or an `rpc` line set there, a `llama-server` built for it hands part of the work on your prompt to the computers named. We found this in the documentation and source of llama.cpp and did not try it with a real `llama-server`.
+On the `llama-server` route, the same versions also passed on every `LLAMA_ARG_` variable and let `llama-server` read its `config.ini` files. With `LLAMA_ARG_RPC` or an `rpc` line set there, a `llama-server` built for it hands part of the work on your prompt to the computers named. We tried it with build 11370 of llama.cpp: started with either of them, it calls the address given. Started by `0.1.0a5` in the same surroundings, it does not.
 
 ## Reporting
 
@@ -21,8 +21,8 @@ Do not include model weights, private prompts, credentials or unrelated personal
 ## Implemented controls
 
 - The gateway binds to loopback. It requires an API key unless the configuration says `auth_mode` `none`, and does not start without one.
-- Requests PLAG IN sends to its own gateway and engine never go through a proxy.
-- `llama-server` gets no `LLAMA_` variables and does not see your own `config.ini`. PLAG IN does not start it when `/etc/llama.cpp/config.ini` or `/etc/llama/config.ini` has an `rpc` line. Other settings in these two files still apply.
+- Requests PLAG IN sends to its own gateway and engine never go through a proxy and follow no redirect.
+- `llama-server` gets no `LLAMA_` variables, no proxy variables and no `HF_TOKEN`, does not see your own `config.ini` and runs with `--offline`. PLAG IN does not start it when `/etc/llama.cpp/config.ini` or `/etc/llama/config.ini` holds a setting that is not on its [short list of harmless ones](src/plag_in/supervisor.py). `GGML_` variables, which choose hardware, still reach it.
 - Configuration, model loading and receipt-store creation require explicit operator actions.
 - Remote fallback is absent.
 - Model identity derives from complete local bytes, not from a tag or model response.
@@ -36,7 +36,7 @@ Do not include model weights, private prompts, credentials or unrelated personal
 ## Boundary and unassessed risks
 
 - Loopback binding and API-key authentication are application controls. They are not an operating-system firewall.
-- Other programs may follow `http_proxy` for local addresses. Set `no_proxy=127.0.0.1` for programs that talk to PLAG IN.
+- Other programs may follow `http_proxy` for local addresses. Set both `no_proxy=127.0.0.1` and `NO_PROXY=127.0.0.1` for programs that talk to PLAG IN.
 - With `auth_mode` `none`, any program on the computer can use the model, and a web page open in a browser may be able to.
 - The alpha does not claim complete Host-header, DNS-rebinding, browser-origin or CORS protection.
 - One generated key authorises the local API. Per-client identities and least-privilege scopes are not implemented.

@@ -27,7 +27,6 @@ import contextlib
 import fcntl
 import json
 import os
-import re
 import secrets
 import shlex
 import signal
@@ -66,28 +65,66 @@ _SESSION_RECORD_READ_LIMIT = 65536
 
 # llama-server reads these at every start and has no option to leave them out.
 _ENGINE_SYSTEM_FILES = ("/etc/llama.cpp/config.ini", "/etc/llama/config.ini")
-_RPC_SETTING = re.compile(r"^[\s-]*(?:LLAMA_ARG_)?RPC\s*=", re.IGNORECASE | re.MULTILINE)
+# What such a file may set. A list of dangerous settings would age with every
+# release of llama.cpp, so this names the harmless ones and refuses the rest.
+_HARMLESS_SETTINGS = frozenset(
+    # PLAG IN passes these itself, and an option it passes wins over the file.
+    "ctx-size n-gpu-layers threads batch-size ubatch-size parallel temp top-p "
+    # These only say how the processor does the work.
+    "threads-batch threads-http cpu-mask cpu-mask-batch cpu-range cpu-range-batch "
+    "cpu-strict cpu-strict-batch prio prio-batch poll poll-batch numa "
+    # The format of the file itself.
+    "version".split()
+)
+
+
+def _refused_setting(text: str) -> str | None:
+    """The first setting of a config.ini that is not known to be harmless.
+
+    Stricter than llama-server on purpose: the section does not matter, a lone
+    carriage return ends a line, and a line that is no setting is refused too.
+    """
+    for line in text.splitlines():
+        line = line.strip("\ufeff \t")
+        if not line or line[0] in "#;" or (line[0] == "[" and line[-1] == "]"):
+            continue
+        name = line.partition("=")[0].strip()
+        if name not in _HARMLESS_SETTINGS:
+            return name
+    return None
 
 
 def _engine_environment() -> dict[str, str]:
     """PLAG IN's environment without the settings llama-server would take from it.
 
     llama-server also takes its options from LLAMA_ variables and from config.ini
-    files. The option `rpc` hands part of the work on a prompt to other computers.
+    files. The option `rpc` hands part of the work on a prompt to other computers,
+    and others load or write files. A proxy and a token for downloads are of no
+    use to an engine that is given a model file and only answers this computer.
     """
     for name in _ENGINE_SYSTEM_FILES:
         try:
             text = Path(name).read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue  # the engine cannot read it either
-        if _RPC_SETTING.search(text):
+        setting = _refused_setting(text)
+        if setting is not None:
             raise LocalityPolicyError(
-                f"{name} lets llama-server hand work to other computers; take the rpc line out",
+                f"{name} gives llama-server the setting {setting!r}, which PLAG IN does not know "
+                "to be harmless: some settings hand your text to other computers or write it to "
+                "a file. Take it out of the file to start",
                 path=name,
+                setting=setting,
             )
-    env = {name: value for name, value in os.environ.items() if not name.startswith("LLAMA_")}
-    # No file can be below this path, so the user's own config.ini is not read.
-    env["XDG_CONFIG_HOME"] = os.devnull
+    env = {
+        name: value
+        for name, value in os.environ.items()
+        if not name.startswith("LLAMA_")
+        and not name.lower().endswith("_proxy")
+        and name != "HF_TOKEN"
+    }
+    # No file can be below this path, so no config.ini of the user is read.
+    env["XDG_CONFIG_HOME"] = env["XDG_CONFIG_DIRS"] = os.devnull
     return env
 
 

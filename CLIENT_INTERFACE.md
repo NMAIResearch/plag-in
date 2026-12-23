@@ -34,7 +34,7 @@ api_key=<scoped-local-key>
 model=<authorised-alias>
 ```
 
-A client that follows `http_proxy` needs `no_proxy=127.0.0.1`, or it hands the text and the key to the proxy.
+A client that follows `http_proxy` needs `no_proxy=127.0.0.1` and `NO_PROXY=127.0.0.1`, or it hands the text and the key to the proxy.
 
 The current tested wire protocol is the Chat Completions v1 subset. The setup menu can start the bounded harness gateway and display a vendor-neutral endpoint card. A non-loopback address requires authentication and an explicit serving mode.
 
@@ -61,7 +61,7 @@ An endpoint is marked `tested` only when every authorised served alias reports t
 
 Both request protocols reach one generation path. Neither is ranked above the other in the capability document, the status document or the interactive menus, and neither reads the client's name, user-agent or executable to decide how a request is handled. Each publishes its exact implemented subset under `protocol_subsets` in the capability document, so a client learns what is supported without probing for it by failure.
 
-On Chat Completions the embedded route reads `max_completion_tokens` as `max_tokens`. It refuses `tools`, a `tool_choice` that asks for one, `response_format` other than text, a filled `stop`, `n` above 1 and messages that hold `tool_calls` with a typed unsupported-capability error naming the field. Any other field outside `supported_fields` has no effect there. The `llama-server` route passes every field on unchanged. An assistant message with `tool_calls` may have `content` null or none, so a client can send it back with the tool's result. When `llama-server` refuses a request with a 4xx status, the client receives that status and the engine's reason under the type `backend_refused`.
+On Chat Completions the embedded route reads `max_completion_tokens` as `max_tokens`. It refuses `tools`, a `tool_choice` that asks for one, `response_format` other than text, a filled `stop`, any `n` but 1 and messages that hold `tool_calls` with a typed unsupported-capability error naming the field. Any other field outside `supported_fields` has no effect there. The `llama-server` route passes every field on unchanged. An assistant message with `tool_calls` may have `content` null or none, so a client can send it back with the tool's result. When `llama-server` refuses a request with a 4xx status, the client receives that status and the engine's reason under the type `backend_refused`.
 
 ### 3.1 Responses subset
 
@@ -77,7 +77,7 @@ A request-body limit of 1,000,000 bytes applies to every route. An oversized req
 
 ## 4. Streaming and tools
 
-The MVP accepts `stream: true` on Chat Completions and returns a buffered server-sent event response after generation completes. It emits the completed assistant message as a chat-completion chunk, emits the terminal finish state, then emits `[DONE]`. Message fields, including tool-call fields, retain their response order. This is client-protocol compatibility, not token-by-token streaming, and the capability document reports `tested_buffered`.
+The MVP accepts `stream: true` on Chat Completions and returns a buffered server-sent event response after generation completes. It emits the completed assistant message as a chat-completion chunk, emits the terminal finish state, then emits `[DONE]`. Message fields, including tool-call fields, retain their response order. Every tool call in the stream carries its `index`. `model` is the alias in every answer, streamed or not. This is client-protocol compatibility, not token-by-token streaming, and the capability document reports `tested_buffered`.
 
 The embedded text route checks client liveness during generation, supplies the same cancellation state to the native abort callback and applies a finite generation-time bound. Cancelled work records failure rather than completed inference. A later token-by-token route must preserve event order, termination state, tool-call fields and backend errors before it can replace the buffered route.
 

@@ -176,8 +176,8 @@ class FieldsOfTheEmbeddedRouteTest(_GatewayCase):
 
     def test_what_the_engine_cannot_do_is_refused_by_name(self):
         engine = self.use_embedded()
-        for field, value in self.REFUSED.items():
-            with self.subTest(field):
+        for field, value in (*self.REFUSED.items(), ("n", True)):
+            with self.subTest(field=field, value=value):
                 status, answer = self.post(**{field: value})
                 self.assertEqual(status, 501)
                 self.assertEqual(answer["error"]["type"], "unsupported_capability")
