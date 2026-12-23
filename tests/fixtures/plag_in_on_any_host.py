@@ -4,6 +4,7 @@ The memory check reports a computer with room, and `env` stands in for
 `systemd-run`: like it, `env` replaces itself with the command it is given.
 Everything else is the product, in the same two processes.
 """
+import signal
 import sys
 from unittest.mock import patch
 
@@ -26,6 +27,8 @@ def _unbounded(argv: list[str]) -> list[str]:
 
 
 if __name__ == "__main__":
+    # A test run that a script puts in the background starts with Ctrl+C ignored.
+    signal.signal(signal.SIGINT, signal.default_int_handler)
     with (
         patch("plag_in.cli._model_load_safety", return_value=ROOM),
         patch("plag_in.cli._bounded_command", _unbounded),
