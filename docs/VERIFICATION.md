@@ -6,7 +6,7 @@ The suite result is for `0.1.0a5`. The model matrix, the protocol and client res
 
 ## Public source suite
 
-The declared suite passed 869 of 869 tests, N = 869, on 2026-12-23. For `0.1.0a2` it passed 791 of 791 on 2026-08-29.
+The declared suite passed 870 of 870 tests, N = 870, on 2026-12-23. For `0.1.0a2` it passed 791 of 791 on 2026-08-29.
 
 It covers configuration validation, identity binding, path containment, compatibility derivation, bounded GGUF parsing, receipt integrity, receipt-store generations, API authentication, requests that bypass a proxy, the settings `llama-server` does not receive, stopping, the commands in the documents, body and generation bounds, setup controls, resource-policy paths, embedded-adapter fixtures and failure cleanup.
 

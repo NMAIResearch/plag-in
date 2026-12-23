@@ -151,14 +151,14 @@ class StoppingServeTest(unittest.TestCase):
         self.assertEqual((result.returncode, result.stderr), (0, ""))
         self.assertEqual(json.loads(lines[1])["state"], "stopped")
 
-    def test_ctrl_c_ends_a_child_that_does_not_end_and_its_engine_too(self):
-        # The inner process ignores Ctrl+C and has started an engine that does the same.
+    def _press_ctrl_c_at_a_child_that_ignores_it(self, presses: int, patch: str = "pass") -> tuple[int, int]:
+        """The process numbers of the child and its engine, once the command has said "Stopped."."""
+        # The child has started an engine, by way of a shell. All of them ignore Ctrl+C.
         child = (
-            "import signal, subprocess, time\n"
+            "import os, signal, subprocess, time\n"
             "signal.signal(signal.SIGINT, signal.SIG_IGN)\n"
-            "quiet = subprocess.DEVNULL\n"
-            "engine = subprocess.Popen(['sleep', '60'], stdout=quiet, stderr=quiet)\n"
-            "print(engine.pid, flush=True)\n"
+            "print(os.getpid(), flush=True)\n"
+            "subprocess.Popen(['sh', '-c', 'sleep 60 >/dev/null 2>&1 & echo $!; wait'])\n"
             "time.sleep(60)\n"
         )
         script = (
@@ -167,28 +167,49 @@ class StoppingServeTest(unittest.TestCase):
             "signal.signal(signal.SIGINT, signal.default_int_handler)\n"
             "cli._CLOSE_TIMEOUT_S = 0.5\n"
             "child = sys.argv.pop(1)\n"
-            "cli._bounded_command = lambda _argv: [sys.executable, '-c', child]\n"
+            "def bounded(_argv):\n"
+            f"    {patch}\n"
+            "    return [sys.executable, '-c', child]\n"
+            "cli._bounded_command = bounded\n"
             "sys.exit(cli.main())\n"
         )
+        errors = self.root / "errors"  # a file: a pipe stays open as long as one process lives
+        with errors.open("w") as stream:
+            process = subprocess.Popen(
+                [sys.executable, "-c", script, child, *self.arguments],
+                env={k: v for k, v in os.environ.items() if k != "PLAG_IN_BOUNDED_CHAT"}
+                | {"PYTHONPATH": str(ROOT / "src")},
+                text=True, start_new_session=True, stdout=subprocess.PIPE, stderr=stream,
+            )
+        self.addCleanup(end_group, process)
+        numbers = int(process.stdout.readline()), int(process.stdout.readline())
+        for _ in range(presses):
+            os.killpg(process.pid, signal.SIGINT)
+            time.sleep(0.1)
+        self.assertEqual(process.wait(timeout=10), 130)
+        self.assertEqual(errors.read_text(), "Stopped.\n")
+        return numbers
+
+    def assert_ends(self, pid: int, name: str) -> None:
+        deadline = time.monotonic() + 5
+        while _alive(pid) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertFalse(_alive(pid), f"the {name} is still running")
+
+    def test_ctrl_c_ends_a_child_that_does_not_end_and_its_engine_too(self):
         for presses in (1, 2):  # wait for the time limit, or press again before it
             with self.subTest(presses=presses):
-                process = subprocess.Popen(
-                    [sys.executable, "-c", script, child, *self.arguments],
-                    env={k: v for k, v in os.environ.items() if k != "PLAG_IN_BOUNDED_CHAT"}
-                    | {"PYTHONPATH": str(ROOT / "src")},
-                    text=True, start_new_session=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                )
-                self.addCleanup(end_group, process)
-                engine = int(process.stdout.readline())
-                for _ in range(presses):
-                    os.killpg(process.pid, signal.SIGINT)
-                    time.sleep(0.1)
-                self.assertEqual(process.wait(timeout=20), 130)
-                self.assertEqual(process.stderr.read(), "Stopped.\n")
-                deadline = time.monotonic() + 5
-                while _alive(engine) and time.monotonic() < deadline:
-                    time.sleep(0.05)
-                self.assertFalse(_alive(engine), "the engine is still running")
+                child, engine = self._press_ctrl_c_at_a_child_that_ignores_it(presses)
+                self.assert_ends(child, "child")
+                self.assert_ends(engine, "engine")
+
+    def test_the_child_ends_also_when_proc_cannot_be_read(self):
+        child, _engine = self._press_ctrl_c_at_a_child_that_ignores_it(
+            2,
+            "cli.Path = type('Blind', (type(cli.Path()),), "
+            "dict.fromkeys(('read_text', 'glob'), lambda *_a, **_k: open('/nowhere/at/all')))",
+        )
+        self.assert_ends(child, "child")
 
     def test_sigterm_to_every_process_ends_all(self):
         self.assert_everything_ends(lambda process: os.killpg(process.pid, signal.SIGTERM))

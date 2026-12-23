@@ -42,7 +42,7 @@ Mended:
 
 ## Verification boundary
 
-The suite passed 869 of 869 tests, N = 869, on 2026-12-23. For `0.1.0a4` it was 808 of 808. Three older tests relied on the open default and now state `none`. One expected `not_running` and now expects `no_record`.
+The suite passed 870 of 870 tests, N = 870, on 2026-12-23. For `0.1.0a4` it was 808 of 808. Three older tests relied on the open default and now state `none`. One expected `not_running` and now expects `no_record`.
 
 The suite is synthetic: it runs no model, no `llama-server` and no native library, and a stand-in replaces `systemd-run`. Beside it, route A ran with the real `systemd-run`, a real `llama-server` (llama.cpp build 11370) and Qwen2.5 1.5B Instruct (Q4_K_M) on the processor: one short question, one prompt of 1,429 tokens, one streamed tool call, one Ctrl+C. A proxy in six variables, `LLAMA_ARG_RPC` and two `config.ini` files with an `rpc` line pointed to listeners on the same computer. Started without PLAG IN, `llama-server` called the address in the variable and the one in the user's file. Started by PLAG IN, it called none of them. Route B was not run for this version. The live results below remain specific to `0.1.0a2`.
 

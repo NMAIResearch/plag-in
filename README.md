@@ -111,7 +111,7 @@ On `/v1/chat/completions`, route B refuses `tools`, a `tool_choice` that asks fo
 
 PLAG IN is not a model distributor, chat application, agent framework, browser security boundary or substitute for operating-system isolation. Setup writes one key for all your programs, and there is no Host or Origin check.
 
-Two known limits: when `llama-server` ends by itself, `serve` stays open and answers with 502, and `/ready` with 503. And avoid a dollar sign in the names of your folders and files: `systemd-run` may read it as a variable.
+Two known limits. When `llama-server` ends by itself, `serve` stays open, and your programs get an error (number 502) in place of an answer until you stop and start it again. And avoid a dollar sign in the names of your folders and files: `systemd-run` may read it as a variable.
 
 ## Tested and unverified models
 
@@ -151,7 +151,7 @@ More: [product specification](PRODUCT_SPEC.md), [client interface](CLIENT_INTERF
 
 ## AI assistance and review
 
-Written with AI assistance. By this repository's commits, OpenAI's GPT-5.6 Sol wrote `0.1.0a1` and `0.1.0a2`, with smaller edits by Anthropic's Claude Opus 5 and OpenAI's GPT-6. The commit of `0.1.0a3` names no model. Claude Opus 5.6 wrote `0.1.0a4` and this version. Before release, Gemini 4 Neon, a model of Google, read the changes in this version without running them, and then the mends that followed from its reading.
+Written with AI assistance. By this repository's commits, OpenAI's GPT-5.6 Sol wrote `0.1.0a1` and `0.1.0a2`, with smaller edits by Anthropic's Claude Opus 5 and OpenAI's GPT-6. The commit of `0.1.0a3` names no model. Claude Opus 5.6 wrote `0.1.0a4` and this version. Before release, Gemini 4 Neon, a model of Google, read the changes in this version without running them, and then the mends that followed from its reading. Its last points were mended after that and not read again.
 
 ## Licence
 

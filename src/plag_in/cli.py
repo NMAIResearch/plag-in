@@ -1351,14 +1351,22 @@ def _bounded_command(raw_argv: list[str]) -> list[str]:
     ]
 
 
-def _kill_with_children(pid: int) -> None:
+def _kill_with_children(process: subprocess.Popen) -> None:
     """End the inner process at once, and the engine it started, which would run on alone."""
-    with contextlib.suppress(OSError):
-        children = Path(f"/proc/{pid}/task/{pid}/children").read_text(encoding="ascii").split()
-        os.kill(pid, signal.SIGKILL)
-        for child in children:
-            with contextlib.suppress(OSError):
-                os.kill(int(child), signal.SIGKILL)
+    parents = {}
+    with contextlib.suppress(OSError):  # the inner process ends also when /proc cannot be read
+        for stat in Path("/proc").glob("[0-9]*/stat"):
+            with contextlib.suppress(OSError, ValueError, IndexError):  # one that has just ended
+                # The name in the second field may hold spaces and brackets.
+                fields = stat.read_text(encoding="utf-8", errors="replace").rsplit(")", 1)[1].split()
+                parents[int(stat.parent.name)] = int(fields[1])
+    family = [process.pid]
+    for member in family:  # grows while it is read, down to the last child
+        family += [child for child, parent in parents.items() if parent == member]
+    process.kill()
+    for member in family[1:]:
+        with contextlib.suppress(OSError):
+            os.kill(member, signal.SIGKILL)
 
 
 def _launch_bounded_command(raw_argv: list[str]) -> int:
@@ -1376,7 +1384,7 @@ def _launch_bounded_command(raw_argv: list[str]) -> int:
             try:
                 return process.wait(timeout=_CLOSE_TIMEOUT_S)
             except (KeyboardInterrupt, subprocess.TimeoutExpired):
-                _kill_with_children(process.pid)
+                _kill_with_children(process)
                 raise KeyboardInterrupt from None  # main() ends every stop with one word
         finally:
             signal.signal(signal.SIGTERM, previous)

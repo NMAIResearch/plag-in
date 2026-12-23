@@ -22,7 +22,7 @@ Do not include model weights, private prompts, credentials or unrelated personal
 
 - The gateway binds to loopback. It requires an API key unless the configuration says `auth_mode` `none`, and does not start without one.
 - Requests PLAG IN sends to its own gateway and engine never go through a proxy and follow no redirect.
-- `llama-server` gets no `LLAMA_` variables, no proxy variables and no `HF_TOKEN`, does not see your own `config.ini` and runs with `--offline`. PLAG IN does not start it when `/etc/llama.cpp/config.ini` or `/etc/llama/config.ini` holds a setting that is not on its [short list of harmless ones](src/plag_in/supervisor.py). `GGML_` variables, which choose hardware, still reach it.
+- `llama-server` gets no `LLAMA_` variables, no proxy variables and no `HF_TOKEN`, does not see your own `config.ini` and runs with `--offline`. PLAG IN does not start it when `/etc/llama.cpp/config.ini` or `/etc/llama/config.ini` holds a setting that is not on its [short list of harmless ones](src/plag_in/supervisor.py). `GGML_` variables still reach it. They choose hardware, and one of them, `GGML_BACKEND_PATH`, can name an extra library to load.
 - Configuration, model loading and receipt-store creation require explicit operator actions.
 - Remote fallback is absent.
 - Model identity derives from complete local bytes, not from a tag or model response.
