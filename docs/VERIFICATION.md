@@ -14,7 +14,7 @@ Fixture engines and native doubles do not establish live model behaviour. A host
 
 ## Route A with a real engine
 
-On 2026-12-23 route A ran with a real `llama-server`, llama.cpp build 11370, on the processor, with a tiny test model of random numbers and a stand-in for `systemd-run`. A short question, a prompt of 3,605 tokens, a refusal, `status`, one Ctrl+C and the check of the receipts passed.
+On 2026-12-23 route A ran with the real `systemd-run`, a real `llama-server`, llama.cpp build 11370, and Qwen2.5 1.5B Instruct (Q4_K_M), SHA-256 `6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e`, on the processor: one short question, one prompt of 1,429 tokens, one streamed tool call, one Ctrl+C. `status` and the check of the receipts passed too.
 
 A proxy in six variables, `LLAMA_ARG_RPC` and two `config.ini` files with an `rpc` line pointed to listeners on the same computer. Started without PLAG IN, `llama-server` called the address in the variable and the one in the user's file. Started by PLAG IN, it called none of them.
 
@@ -62,7 +62,7 @@ Receipts bind local model and runtime evidence under a local integrity mode. The
 
 ## Unassessed
 
-- Route A of the README with a real model, and with the real memory limit of `systemd-run`.
+- Route A on a graphics card.
 - Builds of `llama-server` other than 11370. That build reads `llama.cpp/config.ini` below `XDG_CONFIG_HOME` or `~/.config`, not the current folder. The system-wide files were tried with a stand-in only.
 - Prompts longer than one batch with the real native library. The slices have been tested with a stand-in that keeps its limit.
 - Original Phase 2 per-entry resource measurements. Repair-time measurements are recorded separately.

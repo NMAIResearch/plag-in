@@ -31,7 +31,7 @@ PLAG IN refuses to start when one of these is missing. One answer may take 120 s
 
 ### Route A: any GGUF file, with llama-server
 
-You need a GGUF file from a source you trust and a current `llama-server` from the [releases of llama.cpp](https://github.com/ggml-org/llama.cpp/releases). On 2026-12-23 this route ran with a real `llama-server` (build 11370), but only with a tiny test model that answers nonsense and with a stand-in for `systemd-run`.
+You need a GGUF file from a source you trust and a current `llama-server` from the [releases of llama.cpp](https://github.com/ggml-org/llama.cpp/releases). On 2026-12-23 this route ran with a real `llama-server` (build 11370) and Qwen2.5 1.5B Instruct (Q4_K_M) on the processor.
 
 Save this as `config.json` and put in your own two paths:
 
@@ -151,7 +151,7 @@ More: [product specification](PRODUCT_SPEC.md), [client interface](CLIENT_INTERF
 
 ## AI assistance and review
 
-Written with AI assistance under the author's direction. Anthropic's Claude Opus 5.6 in Claude Code wrote the changes in this version. Before release, Gemini 4 Neon, a model of Google, read the changes in this version without running them, and then the mends that followed from its reading.
+Written with AI assistance. By this repository's commits, OpenAI's GPT-5.6 Sol wrote `0.1.0a1` and `0.1.0a2`, with smaller edits by Anthropic's Claude Opus 5 and OpenAI's GPT-6. The commit of `0.1.0a3` names no model. Claude Opus 5.6 wrote `0.1.0a4` and this version. Before release, Gemini 4 Neon, a model of Google, read the changes in this version without running them, and then the mends that followed from its reading.
 
 ## Licence
 
