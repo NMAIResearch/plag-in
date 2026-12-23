@@ -34,7 +34,6 @@ import subprocess
 import threading
 import time
 import urllib.error
-import urllib.request
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -57,6 +56,7 @@ from plag_in.errors import (
     ProcessIdentityError,
 )
 from plag_in.identity import canonical_digest, hash_file
+from plag_in.local_http import open_local
 
 # A session record is a small flat object. The bound refuses a file that is not
 # one for what it is, rather than reading an unbounded amount into memory.
@@ -333,7 +333,7 @@ class Supervisor:
         last_error: Exception | None = None
         while time.monotonic() < deadline:
             try:
-                with urllib.request.urlopen(url, timeout=0.5) as resp:  # noqa: S310
+                with open_local(url, timeout=0.5) as resp:
                     if resp.status == 200:
                         return
             except (urllib.error.URLError, ConnectionError, TimeoutError) as exc:

@@ -56,6 +56,7 @@ from plag_in.inventory import (
     discover_held_models,
     discover_ollama_models,
 )
+from plag_in.local_http import open_local
 from plag_in.model_paths import (
     resolve_contained_model,
     verify_model_unchanged,
@@ -830,7 +831,7 @@ def _local_chat_request(base_url: str, api_key: str | None, alias: str,
     if api_key is not None:
         request.add_header("Authorization", f"Bearer {api_key}")
     try:
-        with urllib.request.urlopen(request, timeout=180) as response:
+        with open_local(request, timeout=180) as response:
             raw = response.read()
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", errors="replace")

@@ -59,7 +59,8 @@ def emit_curl(base_url: str, api_key: str, model: str, reveal_secret: bool = Fal
     key = _key_value(api_key, reveal_secret)
     body = json.dumps({"model": model, "messages": [{"role": "user", "content": "hello"}]})
     return (
-        f"curl {shlex.quote(base_url.rstrip('/') + '/chat/completions')} "
+        # A proxy named in the environment would receive the key and the prompt.
+        f"curl --noproxy '*' {shlex.quote(base_url.rstrip('/') + '/chat/completions')} "
         f"-H {shlex.quote('Authorization: Bearer ' + key)} "
         f"-H {shlex.quote('Content-Type: application/json')} "
         f"-d {shlex.quote(body)}"

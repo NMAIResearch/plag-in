@@ -71,6 +71,7 @@ from plag_in.errors import (
     UnsupportedCapabilityError,
 )
 from plag_in.identity import runtime_source_identity
+from plag_in.local_http import open_local
 from plag_in.receipts import (
     INTEGRITY_MODE,
     LOCALITY_EVIDENCE_CLASS,
@@ -586,7 +587,7 @@ class GatewayContext:
                 continue
             url = f"http://{backend.host}:{backend.port}/health"
             try:
-                with urllib.request.urlopen(url, timeout=1) as resp:  # noqa: S310
+                with open_local(url, timeout=1) as resp:
                     if resp.status != 200:
                         return 503, {"status": "not_ready"}, {}
             except (urllib.error.URLError, ConnectionError, TimeoutError):
@@ -800,7 +801,7 @@ class GatewayContext:
         if backend.backend_api_key:
             req.add_header("Authorization", f"Bearer {backend.backend_api_key}")
         try:
-            with urllib.request.urlopen(req, timeout=30) as resp:  # noqa: S310
+            with open_local(req, timeout=30) as resp:
                 raw = resp.read()
         except (urllib.error.URLError, ConnectionError, TimeoutError) as exc:
             raise BackendUnavailableError(f"backend request failed: {exc}") from exc
