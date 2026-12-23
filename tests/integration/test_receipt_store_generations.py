@@ -16,7 +16,13 @@ from dataclasses import asdict
 from pathlib import Path
 from unittest.mock import patch
 
-from plag_in.errors import ReceiptMigrationRequiredError, ReceiptPersistenceError
+from plag_in.active_store import ActiveReceiptStore
+from plag_in.errors import (
+    ReceiptChainError,
+    ReceiptCheckpointError,
+    ReceiptMigrationRequiredError,
+    ReceiptPersistenceError,
+)
 from plag_in.identity import RUNTIME_SOURCE_SCOPE, canonical_line
 from plag_in.paths import StateLayout
 from plag_in.receipts import (
@@ -318,6 +324,28 @@ class StoreRolesReportedTests(unittest.TestCase):
         self.assertEqual(
             self.state.active_receipts_file, self.state.base / CURRENT_STORE_FILENAME
         )
+
+    def test_the_steps_in_the_refusal_of_a_broken_store_lead_to_a_working_one(self):
+        self.run_receipt("--initialise-current-store")
+        store = ActiveReceiptStore(self.state)
+        with patch.object(ReceiptStore, "_write_checkpoint", side_effect=OSError("disk full")):
+            with self.assertRaises(ReceiptCheckpointError) as first:
+                store.append(make_receipt("req-1"))
+        with self.assertRaises(ReceiptChainError) as second:
+            store.append(make_receipt("req-2"))
+        for refusal in (first.exception.message, second.exception.message):
+            self.assertIn("receipts.active.json", refusal)
+            self.assertIn("receipts.v5", refusal)
+            self.assertIn("plag-in receipt --initialise-current-store --state-dir DIR", refusal)
+
+        with tempfile.TemporaryDirectory() as aside:
+            for path in list(self.state.base.iterdir()):
+                if path.name == "receipts.active.json" or path.name.startswith("receipts.v5"):
+                    path.rename(Path(aside) / path.name)
+            self.run_receipt("--initialise-current-store")
+            reopened = ActiveReceiptStore(self.state)
+            reopened.append(make_receipt("req-3"))
+            self.assertEqual(reopened.verify_chain(), (True, 1))
 
     def test_the_command_reports_both_stores_on_every_check(self):
         self.run_receipt("--initialise-current-store")

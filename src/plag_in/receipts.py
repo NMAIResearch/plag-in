@@ -100,6 +100,11 @@ READABLE_SCHEMA_VERSIONS = ("2", "3", "4", "5")
 # version is in the name so the two are distinguishable in a directory listing
 # without opening either.
 CURRENT_STORE_FILENAME = f"receipts.v{RECEIPT_SCHEMA_VERSION}.jsonl"
+_NEW_STORE_STEPS = (
+    "To go on with a new store: stop PLAG IN, move receipts.active.json and every file whose name "
+    f"starts with receipts.v{RECEIPT_SCHEMA_VERSION}, where they exist, to another folder, then run "
+    "`plag-in receipt --initialise-current-store --state-dir DIR`. The old records stay as they are"
+)
 
 # Inference Receipt Specification version this record conforms to. Versioned
 # independently of RECEIPT_SCHEMA_VERSION: the schema version tracks this
@@ -1206,7 +1211,8 @@ class ReceiptStore:
             valid, count, prev_hmac = self._verify_chain_detailed()
             if not valid:
                 raise ReceiptChainError(
-                    "receipt store failed integrity verification; refusing to extend it", record_count=count
+                    f"receipt store failed integrity verification; refusing to extend it. {_NEW_STORE_STEPS}",
+                    record_count=count,
                 )
 
             self._reject_legacy_generation(count)
@@ -1260,7 +1266,7 @@ class ReceiptStore:
             except OSError as exc:
                 raise ReceiptCheckpointError(
                     "receipt was appended but its checkpoint could not be updated; "
-                    "the store now fails closed on this record count until an operator reconciles it",
+                    f"the store now fails closed on this record count. {_NEW_STORE_STEPS}",
                     request_id=receipt.request_id,
                     record_count=count + 1,
                 ) from exc

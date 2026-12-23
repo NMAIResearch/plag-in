@@ -41,7 +41,8 @@ def _request(base_url: str, path: str, payload, *, api_key=None, user_agent=NEUT
         with urllib.request.urlopen(request, timeout=30) as response:
             return response.status, response.read(), dict(response.headers)
     except urllib.error.HTTPError as exc:
-        return exc.code, exc.read(), dict(exc.headers)
+        with exc:
+            return exc.code, exc.read(), dict(exc.headers)
 
 
 class OdysseusFirstClientRouteTest(unittest.TestCase):

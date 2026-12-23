@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Callable
 
 from plag_in.config import BackendLibraryConfig, RuntimeConfig
-from plag_in.engines.base import EngineAdapter, EngineCapabilities
+from plag_in.engines.base import GENERATION_TIMEOUT_S, EngineAdapter, EngineCapabilities
 from plag_in.errors import (
     InvalidRequestError,
     ModelIdentityMismatchError,
@@ -123,7 +123,6 @@ class _ChatMessage(ctypes.Structure):
 
 _LOG_CALLBACK = ctypes.CFUNCTYPE(None, ctypes.c_int, ctypes.c_char_p, ctypes.c_void_p)
 _ABORT_CALLBACK = ctypes.CFUNCTYPE(ctypes.c_bool, ctypes.c_void_p)
-EMBEDDED_GENERATION_TIMEOUT_S = 120.0
 
 
 @dataclass(frozen=True)
@@ -658,7 +657,7 @@ class EmbeddedLibLlama:
         if not self._lock.acquire(blocking=False):
             raise OverloadedError("embedded model is already processing one request")
         sampler = None
-        deadline = time.monotonic() + EMBEDDED_GENERATION_TIMEOUT_S
+        deadline = time.monotonic() + GENERATION_TIMEOUT_S
         cancel_reason = None
 
         def generation_cancelled() -> bool:
@@ -695,15 +694,24 @@ class EmbeddedLibLlama:
             if not memory:
                 raise NativeRuntimeError("libllama returned no memory handle for context clearing")
             self._lib.llama_memory_clear(memory, True)
-            batch = self._lib.llama_batch_get_one(tokens, len(tokens))
-            decode_status = self._lib.llama_decode(self._ctx, batch)
-            if decode_status != 0:
+            # llama_decode ends the whole process when it is given more than
+            # batch_size tokens at once, so a longer prompt goes in slices.
+            for first in range(0, len(tokens), self.runtime.batch_size):
+                size = min(self.runtime.batch_size, len(tokens) - first)
+                part = (ctypes.c_int32 * size).from_buffer(
+                    tokens, first * ctypes.sizeof(ctypes.c_int32)
+                )
+                batch = self._lib.llama_batch_get_one(part, size)
+                decode_status = self._lib.llama_decode(self._ctx, batch)
                 if generation_cancelled():
                     raise RequestCancelledError(
                         "embedded generation was cancelled during prompt decoding",
                         reason=cancel_reason,
                     )
-                raise NativeRuntimeError("native prompt decoding failed", decode_status=decode_status)
+                if decode_status != 0:
+                    raise NativeRuntimeError(
+                        "native prompt decoding failed", decode_status=decode_status
+                    )
 
             sampler = self._build_sampler_chain(temperature, top_p, seed)
 

@@ -30,7 +30,8 @@ class OdysseusShapedClient:
             with urllib.request.urlopen(req, timeout=5) as resp:  # noqa: S310
                 return resp.status, json.loads(resp.read())
         except urllib.error.HTTPError as exc:
-            return exc.code, json.loads(exc.read())
+            with exc:
+                return exc.code, json.loads(exc.read())
 
     def list_models(self) -> tuple[int, dict]:
         # base_url already includes the /v1 prefix (CLIENT_INTERFACE.md

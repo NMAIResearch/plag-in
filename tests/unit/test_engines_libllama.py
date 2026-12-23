@@ -19,7 +19,13 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from plag_in.config import BackendLibraryConfig, BindConfig, GatewayConfig, RuntimeConfig
+from plag_in.config import (
+    BackendLibraryConfig,
+    BindConfig,
+    GatewayConfig,
+    RuntimeConfig,
+    SecurityConfig,
+)
 from plag_in.engines.libllama import EmbeddedLibLlama, LibLlamaAdapter, ffi_structure_sizes
 from plag_in.errors import (
     InvalidRequestError,
@@ -669,6 +675,48 @@ class ChatCompletionValidationTests(unittest.TestCase):
             self.assertTrue(backend._lock.acquire(blocking=False))
             backend._lock.release()
 
+    def _long_prompt_backend(self, tmp_path: Path, prompt_tokens: int):
+        """A stand-in library that keeps the b10380 batch assertion and records what it decodes."""
+        backend = self._loaded_backend(tmp_path)
+        backend.runtime = RuntimeConfig(context_size=2048, batch_size=512, ubatch_size=128)
+
+        def tokenize(_vocab, _prompt, _length, tokens, _capacity, _special, _parse):
+            if tokens is None:
+                return -prompt_tokens
+            tokens[:] = range(prompt_tokens)
+            return prompt_tokens
+
+        decoded: list[list[int]] = []
+
+        def decode(_ctx, batch):
+            if len(batch) > 512:
+                raise AssertionError("GGML_ASSERT(n_tokens_all <= cparams.n_batch) failed")
+            decoded.append(batch)
+            return 0
+
+        backend._lib.llama_tokenize.side_effect = tokenize
+        backend._lib.llama_batch_get_one.side_effect = lambda tokens, size: list(tokens[:size])
+        backend._lib.llama_decode.side_effect = decode
+        return backend, decoded
+
+    def test_a_prompt_longer_than_one_batch_is_decoded_in_slices(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for prompt_tokens, sizes in ((512, [512]), (513, [512, 1]), (1100, [512, 512, 76])):
+                backend, decoded = self._long_prompt_backend(Path(tmp), prompt_tokens)
+                result = backend.chat_completion(self._body(max_tokens=4))
+                self.assertEqual(result["usage"]["prompt_tokens"], prompt_tokens)
+                self.assertEqual([len(part) for part in decoded], sizes)
+                self.assertEqual(sum(decoded, []), list(range(prompt_tokens)))
+
+    def test_a_long_prompt_can_be_cancelled_between_slices(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            backend, decoded = self._long_prompt_backend(Path(tmp), 1100)
+            with self.assertRaises(RequestCancelledError):
+                backend.chat_completion(
+                    self._body(max_tokens=4), cancel_check=lambda: bool(decoded)
+                )
+            self.assertEqual(len(decoded), 1)
+
     def test_cancelled_request_stops_before_native_prompt_work(self):
         with tempfile.TemporaryDirectory() as tmp:
             backend = self._loaded_backend(Path(tmp))
@@ -700,7 +748,11 @@ class EmbeddedGatewayRouteTests(unittest.TestCase):
             model_path = root / "model.gguf"
             model_path.write_bytes(b"GGUF-fixture")
             identity = ModelIdentity.from_file(model_path)
-            config = GatewayConfig(model_roots=(root,), bind=BindConfig(host="127.0.0.1", port=8080))
+            config = GatewayConfig(
+                model_roots=(root,),
+                bind=BindConfig(host="127.0.0.1", port=8080),
+                security=SecurityConfig(auth_mode="none"),
+            )
             registry = Registry()
             digest = canonical_digest({"engine": "libllama", "fixture": True})
             registry.bind(

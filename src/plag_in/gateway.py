@@ -54,11 +54,13 @@ from typing import TYPE_CHECKING, Callable
 
 from plag_in.aliasing import validate_alias
 from plag_in.config import ApiKey, GatewayConfig, is_loopback, parse_utc_timestamp
-from plag_in.engines.base import EngineAdapter
+from plag_in.engines.base import GENERATION_TIMEOUT_S, EngineAdapter
 from plag_in.errors import (
     AuthenticationError,
+    BackendRefusedError,
     BackendResponseError,
     BackendUnavailableError,
+    InternalError,
     InvalidRequestError,
     LocalityPolicyError,
     OverloadedError,
@@ -88,6 +90,7 @@ if TYPE_CHECKING:  # annotation only; active_store imports paths, which imports 
 _RECEIPT_RE = re.compile(r"^/plag-in/v1/receipts/([^/]+)$")
 _UNSUPPORTED_ENDPOINTS = ("/v1/completions", "/v1/embeddings", "/v1/messages")
 _ALLOWED_MESSAGE_ROLES = {"system", "user", "assistant", "tool"}
+_MAX_ENGINE_REASON_CHARS = 500
 _MAX_TOKENS_UPPER_BOUND = 1_000_000  # generic sanity bound; an adapter also enforces its effective context
 
 MAX_REQUEST_BODY_BYTES = 1_000_000  # 1 MB; documented default for text-only MVP use
@@ -121,9 +124,17 @@ CHAT_COMPLETIONS_SUBSET = {
         "messages",
         "stream",
         "max_tokens",
+        "max_completion_tokens",
         "temperature",
         "top_p",
         "seed",
+    ],
+    "unsupported_on_the_embedded_route": [
+        "tools",
+        "tool_choice",
+        "response_format",
+        "stop",
+        "n",
     ],
     "unsupported_message_fields": [
         "image_url",
@@ -188,9 +199,17 @@ _RESPONSES_REFUSED_FIELDS = (
     "prompt",
     "attachments",
 )
+# The embedded engine can honour none of these. A value that asks for nothing
+# is let through, because many clients send it by habit.
+_EMBEDDED_REFUSED_FIELDS = {
+    "tools": (None, []),
+    "tool_choice": (None, "none", "auto"),
+    "response_format": (None, {"type": "text"}),
+    "stop": (None, "", []),
+    "n": (None, 1),
+}
 _RESPONSES_SUPPORTED_INPUT_CONTENT_TYPES = {"input_text", "text", "output_text"}
 _RESPONSES_INPUT_ROLES = {"system", "developer", "user", "assistant"}
-_MAX_OUTPUT_TOKENS_UPPER_BOUND = _MAX_TOKENS_UPPER_BOUND
 
 
 def _common_capability_state(values: list[str]) -> str:
@@ -361,9 +380,11 @@ class GatewayContext:
         auth_header = headers.get("Authorization", "") if headers else ""
         if not auth_header.startswith("Bearer "):
             raise AuthenticationError("missing or malformed Authorization header")
-        token = auth_header[len("Bearer "):]
+        # Bytes, because compare_digest refuses text outside ASCII. The HTTP
+        # server reads a header as Latin-1, so this gives back what was sent.
+        token = auth_header[len("Bearer "):].encode("latin-1", "backslashreplace")
         for key in self.config.security.api_keys:
-            if hmac.compare_digest(key.secret, token):
+            if hmac.compare_digest(key.secret.encode("utf-8"), token):
                 self._check_expiry(key)
                 self._check_origin(key, client_host)
                 return key
@@ -528,6 +549,10 @@ class GatewayContext:
             )
         except PlagInError as exc:
             return exc.http_status, exc.to_dict(), {}
+        except Exception as exc:  # noqa: BLE001 - an answer rather than a closed connection
+            # The type only: the text of an unexpected error can repeat the request.
+            error = InternalError(f"unexpected {type(exc).__name__} while handling the request")
+            return error.http_status, error.to_dict(), {}
 
     def _route(
         self,
@@ -612,6 +637,8 @@ class GatewayContext:
         Both request protocols pass through here, so admission, receipt
         writing and failure handling cannot drift apart between them.
         """
+        if backend.inference_backend is not None:
+            backend_body = _embedded_chat_body(backend_body)
         acquired = self._inflight.acquire(blocking=False)
         if not acquired:
             raise OverloadedError(
@@ -801,8 +828,14 @@ class GatewayContext:
         if backend.backend_api_key:
             req.add_header("Authorization", f"Bearer {backend.backend_api_key}")
         try:
-            with open_local(req, timeout=30) as resp:
+            with open_local(req, timeout=GENERATION_TIMEOUT_S) as resp:
                 raw = resp.read()
+        except urllib.error.HTTPError as exc:
+            with exc:
+                # 401 and 403 are about PLAG IN's own key for the engine, not the client's.
+                if 400 <= exc.code < 500 and exc.code not in (401, 403):
+                    raise BackendRefusedError(_engine_reason(exc), exc.code) from exc
+                raise BackendUnavailableError(f"backend request failed: {exc}") from exc
         except (urllib.error.URLError, ConnectionError, TimeoutError) as exc:
             raise BackendUnavailableError(f"backend request failed: {exc}") from exc
         try:
@@ -814,10 +847,47 @@ class GatewayContext:
         return parsed
 
 
+def _engine_reason(response) -> str:
+    """The engine's own words for a refusal, cut to a fixed length."""
+    try:
+        error = json.loads(response.read())["error"]
+        reason = error["message"] if isinstance(error, dict) else error
+    except Exception:  # noqa: BLE001 - whatever the engine sent, its status is passed on
+        reason = response.reason
+    return f"the engine refused the request: {reason}"[:_MAX_ENGINE_REASON_CHARS]
+
+
+def _embedded_chat_body(body: dict) -> dict:
+    """Refuse by name what the embedded engine would otherwise drop in silence."""
+    for index, message in enumerate(body["messages"]):
+        if "\0" in message["content"]:
+            # The native template reads a C string and would stop here.
+            raise InvalidRequestError(
+                "message content holds a NUL character", message_index=index
+            )
+    for field, harmless in _EMBEDDED_REFUSED_FIELDS.items():
+        if field in body and body[field] not in harmless:
+            raise UnsupportedCapabilityError(
+                f"'{field}' is not supported by the embedded engine", field=field
+            )
+    if body.get("max_completion_tokens") is None:
+        return body
+    _require_token_limit(body, "max_completion_tokens")
+    return {**body, "max_tokens": body["max_completion_tokens"]}
+
+
+def _require_token_limit(body: dict, field: str) -> None:
+    value = body[field]
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise InvalidRequestError(f"'{field}' must be a positive integer")
+    if value <= 0 or value > _MAX_TOKENS_UPPER_BOUND:
+        raise InvalidRequestError(f"'{field}' must be a positive bounded integer")
+
+
 def _parse_json_body(body_bytes: bytes) -> dict:
     try:
         parsed = json.loads(body_bytes or b"{}")
-    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+    except (ValueError, RecursionError) as exc:  # too many digits is a plain ValueError
         raise InvalidRequestError(f"request body is not valid JSON: {exc}") from exc
     if not isinstance(parsed, dict):
         raise InvalidRequestError("request body must be a JSON object")
@@ -922,12 +992,8 @@ def _validate_responses_body(body: dict) -> dict:
     request: dict = {"model": alias, "messages": messages, "stream": bool(body.get("stream", False))}
 
     if "max_output_tokens" in body and body["max_output_tokens"] is not None:
-        max_output_tokens = body["max_output_tokens"]
-        if isinstance(max_output_tokens, bool) or not isinstance(max_output_tokens, int):
-            raise InvalidRequestError("'max_output_tokens' must be a positive integer")
-        if max_output_tokens <= 0 or max_output_tokens > _MAX_OUTPUT_TOKENS_UPPER_BOUND:
-            raise InvalidRequestError("'max_output_tokens' must be a positive bounded integer")
-        request["max_output_tokens"] = max_output_tokens
+        _require_token_limit(body, "max_output_tokens")
+        request["max_output_tokens"] = body["max_output_tokens"]
     for field in ("temperature", "top_p", "seed"):
         if field in body and body[field] is not None:
             request[field] = body[field]
@@ -947,7 +1013,7 @@ def _responses_input_message(item, index: int) -> dict:
             supported_subset=dict(RESPONSES_SUBSET),
         )
     role = item.get("role")
-    if role not in _RESPONSES_INPUT_ROLES:
+    if not isinstance(role, str) or role not in _RESPONSES_INPUT_ROLES:
         raise InvalidRequestError(
             "input item has an unsupported or missing role", input_index=index
         )
@@ -971,7 +1037,10 @@ def _responses_input_message(item, index: int) -> dict:
                 content_index=part_index,
             )
         part_type = part.get("type")
-        if part_type not in _RESPONSES_SUPPORTED_INPUT_CONTENT_TYPES:
+        if (
+            not isinstance(part_type, str)
+            or part_type not in _RESPONSES_SUPPORTED_INPUT_CONTENT_TYPES
+        ):
             raise UnsupportedCapabilityError(
                 "non-text input content is not supported by the bounded Responses subset",
                 input_index=index,
@@ -1119,7 +1188,7 @@ def _validate_text_only_chat_body(body: dict) -> None:
         if not isinstance(message, dict):
             raise InvalidRequestError("each message must be a JSON object", message_index=index)
         role = message.get("role")
-        if role not in _ALLOWED_MESSAGE_ROLES:
+        if not isinstance(role, str) or role not in _ALLOWED_MESSAGE_ROLES:
             raise InvalidRequestError(
                 "message has an unsupported or missing role", message_index=index
             )
@@ -1133,6 +1202,12 @@ def _validate_text_only_chat_body(body: dict) -> None:
             raise InvalidRequestError(
                 "message content must be a string", message_index=index
             )
+        try:
+            content.encode("utf-8")
+        except UnicodeEncodeError as exc:
+            raise InvalidRequestError(
+                "message content is not valid Unicode text", message_index=index
+            ) from exc
         for field in ("image_url", "input_audio", "input_video", "multimodal_data"):
             if field in message:
                 raise UnsupportedCapabilityError(
@@ -1145,11 +1220,7 @@ def _validate_text_only_chat_body(body: dict) -> None:
         raise InvalidRequestError("'stream' must be a boolean")
 
     if "max_tokens" in body:
-        max_tokens = body["max_tokens"]
-        if isinstance(max_tokens, bool) or not isinstance(max_tokens, int):
-            raise InvalidRequestError("'max_tokens' must be a positive integer")
-        if max_tokens <= 0 or max_tokens > _MAX_TOKENS_UPPER_BOUND:
-            raise InvalidRequestError("'max_tokens' must be a positive bounded integer")
+        _require_token_limit(body, "max_tokens")
 
     for field, low, high in (("top_p", 0.0, 1.0), ("temperature", 0.0, None)):
         if field not in body:
@@ -1157,7 +1228,10 @@ def _validate_text_only_chat_body(body: dict) -> None:
         value = body[field]
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             raise InvalidRequestError(f"'{field}' must be a finite number")
-        value = float(value)
+        try:
+            value = float(value)
+        except OverflowError:
+            value = math.inf
         if not math.isfinite(value):
             raise InvalidRequestError(f"'{field}' must be a finite number")
         if value < low or (high is not None and value > high):

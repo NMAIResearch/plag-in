@@ -71,6 +71,7 @@ def _write_config(tmp_path: Path, port: int) -> Path:
             {
                 "model_roots": [str(tmp_path)],
                 "bind": {"host": "127.0.0.1", "port": port},
+                "security": {"auth_mode": "none"},
                 "engines": {
                     "libllama": {
                         "library": str(lib),

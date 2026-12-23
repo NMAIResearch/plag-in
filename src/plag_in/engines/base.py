@@ -11,6 +11,9 @@ from dataclasses import dataclass
 
 CAPABILITY_STATES = ("tested", "declared", "inferred", "unknown")
 
+# The longest one answer may take, on the embedded and on the llama-server route.
+GENERATION_TIMEOUT_S = 120.0
+
 
 @dataclass(frozen=True)
 class EngineCapabilities:

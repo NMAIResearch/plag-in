@@ -151,7 +151,7 @@ class BindConfig:
 
 @dataclass(frozen=True)
 class SecurityConfig:
-    auth_mode: str = "none"
+    auth_mode: str = "api_key"
     api_keys: tuple[ApiKey, ...] = ()
     content_logging: bool = False
 
@@ -363,7 +363,9 @@ def with_trial_profile(
     to a configuration file: trying a model must not change what the
     computer is configured to serve (D-021). The returned profile is always
     `unverified`, so no trial can promote a model, and an alias already
-    declared in the configuration is refused rather than shadowed.
+    declared in the configuration is refused rather than shadowed. A key
+    limited to some aliases is given the trial alias too, or nobody could
+    use the trial.
     """
     validate_alias(alias)
     if alias in config.profiles:
@@ -381,7 +383,13 @@ def with_trial_profile(
         display_name=display_name,
         compatibility_status="unverified",
     )
-    return replace(config, profiles=profiles)
+    api_keys = tuple(
+        replace(key, aliases=(*key.aliases, alias)) if key.aliases else key
+        for key in config.security.api_keys
+    )
+    return replace(
+        config, profiles=profiles, security=replace(config.security, api_keys=api_keys)
+    )
 
 
 def load_config(data: dict) -> GatewayConfig:
@@ -401,7 +409,7 @@ def load_config(data: dict) -> GatewayConfig:
         raise ConfigurationError("'security' must be an object")
     _reject_unknown("security", security_data, _SECURITY_KEYS)
 
-    auth_mode = security_data.get("auth_mode", "none")
+    auth_mode = security_data.get("auth_mode", "api_key")
     if auth_mode not in ("none", "api_key"):
         raise ConfigurationError(f"unsupported auth_mode: {auth_mode!r}")
 
@@ -427,8 +435,8 @@ def load_config(data: dict) -> GatewayConfig:
 
         api_keys.append(
             ApiKey(
-                id=entry["id"],
-                secret=entry["secret"],
+                id=_require_nonempty_str(entry.get("id"), "security.api_keys[].id"),
+                secret=_require_nonempty_str(entry.get("secret"), "security.api_keys[].secret"),
                 aliases=aliases,
                 endpoints=tuple(entry.get("endpoints", [])),
                 origin=origin,

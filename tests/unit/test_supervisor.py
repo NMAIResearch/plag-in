@@ -11,8 +11,15 @@ import unittest
 import urllib.request
 import warnings
 from pathlib import Path
+from unittest.mock import patch
 
-from plag_in.errors import ExecutableNotAllowedError, PortConflictError, ProcessIdentityError
+from plag_in.errors import (
+    AliasAlreadyRunningError,
+    BackendUnavailableError,
+    ExecutableNotAllowedError,
+    PortConflictError,
+    ProcessIdentityError,
+)
 from plag_in.identity import hash_file
 from plag_in.supervisor import SessionRecord, Supervisor, _process_start_time_token
 
@@ -163,9 +170,62 @@ class SupervisorStartStopTests(unittest.TestCase):
         # The stale record is cleared so it cannot be reused.
         self.assertIsNone(self.supervisor.load_record("fixture-alias"))
 
-    def test_status_not_running_when_no_record(self):
-        status = self.supervisor.status("never-started")
-        self.assertEqual(status["state"], "not_running")
+    def test_status_and_stop_without_a_record_do_not_claim_that_nothing_runs(self):
+        # Until 0.1.0a4 both said `not_running`, also while an embedded model served.
+        for answer in (self.supervisor.status("never-started"), self.supervisor.stop("never-started")):
+            self.assertEqual(answer["state"], "no_record")
+            self.assertIn("Ctrl+C in its own terminal", answer["note"])
+
+    def test_a_second_start_names_the_command_that_ends_the_first(self):
+        port = free_port()
+        start = dict(
+            alias="fixture-alias", argv=self._argv(port, FAKE_ENGINE_PATH),
+            allowlisted_executable=str(FAKE_ENGINE_PATH),
+            host=self.host, port=port, health_path="/health",
+        )
+        self.supervisor.start(**start)
+        try:
+            with self.assertRaises(AliasAlreadyRunningError) as caught:
+                self.supervisor.start(**start)
+        finally:
+            self.supervisor.stop("fixture-alias")
+        self.assertIn(
+            f"plag-in stop --alias fixture-alias --state-dir {self.supervisor.sessions_dir.parent}",
+            caught.exception.message,
+        )
+
+    def test_an_engine_that_ends_at_once_is_reported_at_once(self):
+        engine = Path(self.tmp.name) / "engine.sh"
+        engine.write_text("#!/bin/sh\nexit 3\n")
+        engine.chmod(0o755)
+        port = free_port()
+        before = time.monotonic()
+        with self.assertRaises(BackendUnavailableError) as caught:
+            self.supervisor.start(
+                alias="fixture-alias", argv=[str(engine)], allowlisted_executable=str(engine),
+                host=self.host, port=port, health_path="/health", ready_timeout_s=30,
+            )
+        self.assertLess(time.monotonic() - before, 10)
+        self.assertIn("ended with status 3", caught.exception.message)
+        self.assertIsNone(self.supervisor.load_record("fixture-alias"))
+
+    def test_an_interrupted_start_leaves_no_engine_behind(self):
+        port = free_port()
+        started = []
+
+        def interrupted(process, *_args):
+            started.append(process)
+            raise KeyboardInterrupt
+
+        with patch.object(self.supervisor, "_wait_ready", side_effect=interrupted):
+            with self.assertRaises(KeyboardInterrupt):
+                self.supervisor.start(
+                    alias="fixture-alias", argv=self._argv(port, FAKE_ENGINE_PATH),
+                    allowlisted_executable=str(FAKE_ENGINE_PATH),
+                    host=self.host, port=port, health_path="/health",
+                )
+        self.assertIsNotNone(started[0].poll())
+        self.assertIsNone(self.supervisor.load_record("fixture-alias"))
 
     def test_executable_mutation_changes_the_session_digest(self):
         variant_a = Path(self.tmp.name) / "engine_a.py"

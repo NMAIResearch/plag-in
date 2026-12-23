@@ -132,6 +132,20 @@ class BackendResponseError(PlagInError):
     http_status = 502
 
 
+class BackendRefusedError(BackendResponseError):
+    """The engine refused the request itself; its 4xx status is passed on."""
+
+    error_type = "backend_refused"
+
+    def __init__(self, message: str, http_status: int, **fields):
+        super().__init__(message, **fields)
+        self.http_status = http_status
+
+
+class InternalError(PlagInError):
+    error_type = "internal_error"
+
+
 class ReceiptPersistenceError(PlagInError):
     error_type = "receipt_persistence_failed"
     http_status = 500

@@ -28,6 +28,7 @@ import fcntl
 import json
 import os
 import secrets
+import shlex
 import signal
 import socket
 import subprocess
@@ -105,6 +106,18 @@ class SessionRecord:
     @classmethod
     def from_dict(cls, data: dict) -> "SessionRecord":
         return cls(**data)
+
+
+def _no_record(alias: str) -> dict:
+    """No record is not the same as not running: only llama-server sessions leave one."""
+    return {
+        "alias": alias,
+        "state": "no_record",
+        "note": (
+            "status and stop see llama-server sessions only; stop an embedded model with "
+            "Ctrl+C in its own terminal"
+        ),
+    }
 
 
 class Supervisor:
@@ -277,7 +290,9 @@ class Supervisor:
             if existing is not None:
                 if self._identity_matches(existing):
                     raise AliasAlreadyRunningError(
-                        "alias already has a live process; refusing to start a second one",
+                        "alias already has a live process; refusing to start a second one. To end "
+                        f"it, run: plag-in stop --alias {alias} "
+                        f"--state-dir {shlex.quote(str(self.sessions_dir.parent))}",
                         alias=alias,
                         pid=existing.pid,
                     )
@@ -320,18 +335,25 @@ class Supervisor:
             self._write_record(record)
 
             try:
-                self._wait_ready(host, port, health_path, ready_timeout_s)
-            except BackendUnavailableError:
+                self._wait_ready(process, host, port, health_path, ready_timeout_s)
+            except BaseException:  # a stop during the start must not leave the engine behind
                 self._terminate_and_reap(alias, process, record.pid)
                 self._clear_record(alias)
                 raise
             return record
 
-    def _wait_ready(self, host: str, port: int, health_path: str, timeout_s: float) -> None:
+    def _wait_ready(
+        self, process: subprocess.Popen, host: str, port: int, health_path: str, timeout_s: float
+    ) -> None:
         deadline = time.monotonic() + timeout_s
         url = f"http://{host}:{port}{health_path}"
         last_error: Exception | None = None
         while time.monotonic() < deadline:
+            if process.poll() is not None:
+                raise BackendUnavailableError(
+                    f"the engine ended with status {process.returncode} before it was ready; it "
+                    "may not know an option PLAG IN passes, or it could not load the model"
+                )
             try:
                 with open_local(url, timeout=0.5) as resp:
                     if resp.status == 200:
@@ -350,7 +372,7 @@ class Supervisor:
         with self._alias_lock(alias):
             record = self.load_record(alias)
             if record is None:
-                return {"alias": alias, "state": "not_running"}
+                return _no_record(alias)
 
             process = self._processes.get(alias)
             if process is not None:
@@ -395,7 +417,7 @@ class Supervisor:
         with self._alias_lock(alias):
             record = self.load_record(alias)
             if record is None:
-                return {"alias": alias, "state": "not_running"}
+                return _no_record(alias)
 
             current_token = _process_start_time_token(record.pid)
             if current_token is None:

@@ -58,6 +58,19 @@ class LoadConfigTests(unittest.TestCase):
         with self.assertRaises(UnknownConfigurationFieldError):
             load_config(data)
 
+    def test_a_key_is_needed_unless_the_configuration_says_none(self):
+        self.assertEqual(load_config({}).security.auth_mode, "api_key")
+        self.assertEqual(load_config({"security": {}}).security.auth_mode, "api_key")
+
+    def test_a_key_entry_without_id_or_secret_is_named(self):
+        for entry, field in (
+            ({"id": "k1", "secret": ""}, "secret"),
+            ({"id": "k1"}, "secret"),
+            ({"secret": "s1"}, "id"),
+        ):
+            with self.subTest(entry), self.assertRaisesRegex(ConfigurationError, rf"\.{field} must"):
+                load_config({"security": {"api_keys": [entry]}})
+
     def test_non_loopback_requires_auth(self):
         data = _base_config(bind={"host": "0.0.0.0", "port": 8080})
         with self.assertRaises(ConfigurationError):

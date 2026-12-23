@@ -11,7 +11,9 @@ import json
 import os
 import re
 import secrets
+import shlex
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -82,6 +84,7 @@ from plag_in.resource_safety import (
     verify_chat_cgroup,
 )
 from plag_in.setup_flow import (
+    WANTED_BUNDLE,
     configure_tested_model,
     default_config_path,
     default_state_path,
@@ -96,6 +99,7 @@ ENGINE_ADAPTERS: dict[str, EngineAdapter] = {
 
 _MEMORY_OVERHEAD_FACTOR = 1.2  # rough runtime overhead multiplier; always labelled an estimate
 _BOUNDED_CHAT_ENV = "PLAG_IN_BOUNDED_CHAT"
+_CLOSE_TIMEOUT_S = 15  # the supervisor may take ten seconds to end an engine
 _TRIAL_ALIAS_PREFIX = "trial-"
 _UNSAFE_ALIAS_CHARS = re.compile(r"[^A-Za-z0-9_.-]")
 
@@ -141,10 +145,11 @@ def _held_size_text(size_bytes: int | None) -> str:
 def _inventory_rows(config, manifest_root: Path | None) -> list[_InventoryRow]:
     """Build the full held inventory with configured profiles first.
 
-    Sizes and availability for held entries come from manifests and file
-    lengths, so listing them hashes no weight file. A profile whose stored
-    label is `tested` is the one exception: the menu offers it as a tested
-    start, so the bytes behind that offer are resolved and hashed here and
+    Sizes and availability for Ollama entries come from manifests and file
+    lengths, so listing them hashes no weight file. Two kinds are read whole:
+    a GGUF file under `model_roots`, and a profile whose stored label is
+    `tested`. The menu offers that profile as a tested start, so the bytes
+    behind that offer are resolved and hashed here and
     the state shown comes from that derivation, never from the stored label
     (independent review of the general model admission repair, F1-R1). A
     profile whose bytes are absent or uncontained stays on the list carrying
@@ -655,12 +660,18 @@ def _start_embedded_session(
 
 
 def _profile_api_key(config, alias: str) -> str | None:
+    """The key a client needs for `alias`. Asked before a model loads, not after."""
     if config.security.auth_mode == "none":
         return None
+    if not config.security.api_keys:
+        raise ConfigurationError(
+            "the configuration has no API key, so every request would be refused: add one "
+            "under security.api_keys, or write security.auth_mode \"none\" to run without a key"
+        )
     for key in config.security.api_keys:
         if not key.aliases or alias in key.aliases:
             return key.secret
-    raise ConfigurationError(f"no API key permits configured profile: {alias}")
+    raise ConfigurationError(f"no API key permits this alias: {alias}", alias=alias)
 
 
 def _select_tested_profile(config, input_fn: Callable[[str], str], output: TextIO):
@@ -834,7 +845,12 @@ def _local_chat_request(base_url: str, api_key: str | None, alias: str,
         with open_local(request, timeout=180) as response:
             raw = response.read()
     except urllib.error.HTTPError as exc:
-        detail = exc.read().decode("utf-8", errors="replace")
+        with exc:
+            detail = exc.read().decode("utf-8", errors="replace")
+        try:
+            detail = json.loads(detail)["error"]["message"]
+        except (ValueError, KeyError, TypeError):
+            pass
         raise BackendResponseError(f"local gateway returned HTTP {exc.code}: {detail}") from exc
     except (urllib.error.URLError, ConnectionError, TimeoutError) as exc:
         raise BackendResponseError(f"local gateway request failed: {exc}") from exc
@@ -921,6 +937,7 @@ def run_private_chat(
         config, alias, profile, trial_record = prepared
     else:
         alias, profile = _select_tested_profile(config, input_fn, output)
+    api_key = _profile_api_key(config, alias)
     identity = resolve_contained_model(
         profile.model_path, list(config.model_roots), config.ollama_manifest_root
     )
@@ -983,7 +1000,6 @@ def run_private_chat(
         effective_state,
         identity=identity,
     )
-    api_key = _profile_api_key(config, alias)
     messages: list[dict] = []
     if trial_record is not None:
         # Scoped to this conversation. It is not injected into a request
@@ -1010,9 +1026,19 @@ def run_private_chat(
             if not prompt.strip():
                 continue
             messages.append({"role": "user", "content": prompt})
-            response = _local_chat_request(
-                session.server.base_url, api_key, alias, messages, max_tokens
-            )
+            try:
+                response = _local_chat_request(
+                    session.server.base_url, api_key, alias, messages, max_tokens
+                )
+            except BackendResponseError as exc:
+                messages.pop()
+                print(
+                    f"No answer: {exc.message}\n"
+                    "Your last message was left out. Send a shorter one, or type /exit and "
+                    "start again with an empty conversation.",
+                    file=output,
+                )
+                continue
             answer_text = response["content"]
             messages.append({"role": "assistant", "content": answer_text})
             print(f"model> {answer_text}", file=output)
@@ -1047,6 +1073,7 @@ def run_profile_gateway(
         config, alias, profile, _record = prepared
     else:
         alias, profile = _select_tested_profile(config, input_fn, output)
+    api_key = _profile_api_key(config, alias)
     identity = resolve_contained_model(
         profile.model_path, list(config.model_roots), config.ollama_manifest_root
     )
@@ -1096,11 +1123,10 @@ def run_profile_gateway(
         effective_state,
         identity=identity,
     )
-    api_key = _profile_api_key(config, alias) or ""
     connector = emit(
         connector_format,
         session.server.base_url + "/v1",
-        api_key,
+        api_key or "",
         alias,
         reveal_secret=True,
     )
@@ -1129,13 +1155,18 @@ def run_profile_gateway(
 
 _INVENTORY_HEADING = (
     "\nLocal model inventory\n"
-    "  Every discovered entry is listed. Names and sizes come from manifests and\n"
-    "  file lengths, so listing does not hash a weight file.\n"
+    "  Every discovered entry is listed.\n"
     "  Availability is whether the bytes are held here. Compatibility is whether\n"
     "  PLAG IN has an exact reviewed profile for them. They are separate.\n"
     "  Only an exact compatibility-tested model is configured automatically. Any\n"
     "  other held model may receive a bounded unverified trial, which writes no\n"
     "  configuration and promotes nothing."
+)
+
+
+_READING_NOTE = (
+    "Reading the model list. GGUF files under model_roots and tested profiles are "
+    "read whole, which can take minutes."
 )
 
 
@@ -1146,6 +1177,7 @@ def _setup_configure(active_config: Path | None, input_fn, output) -> Path | Non
         configured = load_config_file(active_config)
         if configured.ollama_manifest_root is not None:
             manifest_root = configured.ollama_manifest_root
+        print(_READING_NOTE, file=output, flush=True)
 
     rows = (
         _inventory_rows(configured, manifest_root)
@@ -1191,13 +1223,28 @@ def _setup_configure(active_config: Path | None, input_fn, output) -> Path | Non
             if entry is None or entry.declared_digest != tested_digest:
                 print(
                     "Selected model is held locally but has not passed the exact PLAG IN "
-                    "compatibility trial. No configuration was written.\n"
-                    "  Run a bounded unverified trial instead, from Start a private test "
-                    "chat, or with:\n"
-                    f"    plag-in chat --trial-model {entry.tag if entry else '<tag>'}\n"
-                    "  A trial changes no configuration and promotes no model to tested.",
+                    "compatibility trial. No configuration was written.",
                     file=output,
                 )
+                if configured is not None and any(
+                    engine.kind == "embedded" for engine in configured.engines.values()
+                ):
+                    print(
+                        "  Run a bounded unverified trial instead, from Start a private test "
+                        "chat, or with:\n"
+                        f"    plag-in chat --trial-model {entry.tag if entry else '<tag>'}\n"
+                        "  A trial changes no configuration and promotes no model to tested.",
+                        file=output,
+                    )
+                else:
+                    print(
+                        "  A trial needs a configuration with the embedded library, and there "
+                        "is none.\n"
+                        f"{WANTED_BUNDLE}\n"
+                        "  To run this model with llama-server instead, see route A in the "
+                        "README, under What you need.",
+                        file=output,
+                    )
                 return active_config
     return configure_tested_model(
         input_fn=input_fn,
@@ -1213,6 +1260,7 @@ def _setup_chat(config_path: Path, input_fn, output) -> int:
     except PlagInError as exc:
         print(f"Chat did not start: {exc.message}", file=output)
         return 1
+    print(_READING_NOTE, file=output, flush=True)
     rows = [
         row
         for row in _inventory_rows(config, _manifest_root_for(config))
@@ -1292,8 +1340,30 @@ def _bounded_command(raw_argv: list[str]) -> list[str]:
 
 
 def _launch_bounded_command(raw_argv: list[str]) -> int:
-    result = subprocess.run(_bounded_command(raw_argv))
-    return result.returncode
+    """Run the command inside its memory limits and end it properly.
+
+    SIGTERM is passed on, or `kill` on the process the operator started would
+    leave the model and the gateway running. Ctrl+C reaches the inner process
+    from the terminal; it gets time to close the model.
+    """
+    with subprocess.Popen(_bounded_command(raw_argv)) as process:
+        previous = signal.signal(signal.SIGTERM, lambda _signum, _frame: process.terminate())
+        try:
+            return process.wait()
+        except KeyboardInterrupt:
+            try:
+                return process.wait(timeout=_CLOSE_TIMEOUT_S)
+            except (KeyboardInterrupt, subprocess.TimeoutExpired):
+                process.kill()
+                raise
+        finally:
+            signal.signal(signal.SIGTERM, previous)
+
+
+def _interrupt(_signum, _frame) -> None:
+    """Turn SIGTERM into what Ctrl+C does, so the same clean end follows."""
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)  # a second one must not cut the clean end short
+    raise KeyboardInterrupt
 
 
 def _inspect_engines_report(config) -> dict:
@@ -1465,6 +1535,7 @@ def cmd_serve(args: argparse.Namespace) -> dict:
         raise LocalityPolicyError(
             "refusing a non-loopback --engine-host in this MVP", engine_host=args.engine_host
         )
+    _profile_api_key(config, args.alias)
 
     identity = resolve_contained_model(
         Path(args.model_path), list(config.model_roots), config.ollama_manifest_root
@@ -2039,8 +2110,10 @@ def main(argv: list[str] | None = None) -> int:
             connect_fn=_setup_connect,
         )
     try:
-        if args.command in {"chat", "gateway", "serve"} and os.environ.get(_BOUNDED_CHAT_ENV) != "1":
-            return _launch_bounded_command(raw_argv)
+        if args.command in {"chat", "gateway", "serve"}:
+            if os.environ.get(_BOUNDED_CHAT_ENV) != "1":
+                return _launch_bounded_command(raw_argv)
+            signal.signal(signal.SIGTERM, _interrupt)
         result = args.func(args)
     except PlagInError as exc:
         print(json.dumps(exc.to_dict()), file=sys.stderr)

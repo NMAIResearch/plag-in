@@ -55,6 +55,12 @@ _TESTED_BUNDLE = {
     "alias": "qwen25-3b",
     "display_name": "Qwen2.5 3B",
 }
+_RUNTIME_ROOT = Path("/usr/local/lib/ollama")
+WANTED_BUNDLE = (
+    f"  Setup needs exactly this library: {_TESTED_BUNDLE['upstream_identity']},\n"
+    f"  in {_RUNTIME_ROOT}, and the Ollama model "
+    f"{':'.join(Path(_TESTED_BUNDLE['model_manifest']).parts[-2:])}."
+)
 
 
 def default_config_path() -> Path:
@@ -105,7 +111,7 @@ def default_state_path() -> Path:
 
 
 def detect_tested_candidate(
-    runtime_root: Path = Path("/usr/local/lib/ollama"),
+    runtime_root: Path = _RUNTIME_ROOT,
     manifest_root: Path | None = None,
     *,
     bundle: dict | None = None,
@@ -276,6 +282,7 @@ def configure_tested_model(
     if not candidate.get("available"):
         print(
             "No exact compatibility-tested local model and native bundle matched this computer.\n"
+            f"{WANTED_BUNDLE}\n"
             "No configuration was written. Other held models remain unverified.",
             file=output,
         )
