@@ -1,14 +1,12 @@
 # PLAG IN product specification
 
-Purpose: state the minimum useful product and prevent a small gateway from expanding into another harness.
+What PLAG IN does, what it must refuse, and what it leaves to other programs.
 
 ## 1. Primary user
 
 A person or small organisation operating one workstation or a small private GPU pool, with local model files already present or a need for bounded model recommendations.
 
-The initial platform is Linux. Other platforms remain out of scope until the Linux acceptance suite passes.
-
-Market demand is an unverified hypothesis. The private prototype tests operational usefulness, not demand or willingness to pay.
+PLAG IN runs on Linux only.
 
 ## 2. Required user journeys
 
@@ -135,11 +133,11 @@ That command creates a current-schema store beside the existing one, leaving the
 
 Which store is active is recorded in a pointer file in the state directory. The pointer may name one path only: a regular file, not a symbolic link, directly beneath that state directory, under the current-schema filename, declaring the current schema version. Any other value, a symbolic link at the pointer or at the store, a pointer naming a store that does not exist, and a pointer that cannot be parsed are all refused. The product reports the refusal rather than falling back to the earlier store, because falling back would write to a different store from the one the operator activated without saying so. Initialisation and activation are one transaction from the operator's side: a failure at either step leaves no store, key, checkpoint, pointer, temporary file or staging directory behind. The lock that serialises PLAG IN processes covers initialisation and rollback. Writing the pointer that activates the store happens between those two operations and is not under that lock; it is made safe by the pointer rules above rather than by serialisation. Two zero-byte lock files may remain and are never removed: the transaction lock itself, and the store's own lock, which another process may be holding open. Removing a lock that a second process holds would split later users of that store across two lock inodes, which is worse than an empty file left in place.
 
-Both lock names are confined on the same terms as the store: a symbolic link, a FIFO or a device node at the transaction lock or at a store's own lock is refused, and nothing is created at the far end of it. The transaction lock is taken before the store, key and checkpoint names are examined, so it is the first name in the transaction that anything can reach, and leaving it unconfined admitted at the lock what the pointer rules refuse at the store.
+Both lock names are confined on the same terms as the store: a symbolic link, a FIFO or a device node at the transaction lock or at a store's own lock is refused, and nothing is created at the far end of it. The transaction lock is taken before the store, key and checkpoint names are examined, so it is the first name in the transaction that anything can reach.
 
 The store file and its HMAC key are confined at the point of opening, whether or not the name is already occupied. A link at either name is refused, no file mode outside the state directory is changed, and no outside bytes are accepted as a key. These names are reachable without the pointer: until a current-schema store is activated, the product opens the original store and key directly, so their confinement cannot rest on the pointer rules.
 
-Anything at those names that is not a regular file is refused as a typed error, and the refusal does not wait. A directory, a device node and a FIFO are each rejected on the same terms as a link. This is stated because a FIFO is the case where a confinement check can be defeated without being defeated: opening one waits for a peer at the other end, so a check that runs after the open never runs at all. The open is non-blocking until the file is known to be a regular file, and a name that would have waited is refused instead.
+Anything at those names that is not a regular file is refused as a typed error, and the refusal does not wait. A directory, a device node and a FIFO are each rejected on the same terms as a link. Opening a FIFO waits for a peer at the other end, so a check that runs after the open would never run at all. The open is non-blocking until the file is known to be a regular file, and a name that would have waited is refused instead.
 
 The same terms cover the store's checkpoint. It is read through a confined descriptor rather than by name, because it is the anchor that records how many records should exist: bytes planted at that name would otherwise make an empty store report as sound, and a FIFO there would hold a verification open rather than fail it. A checkpoint is bounded at 4096 bytes. That is a maximum size and not a maximum read: a larger file is refused rather than accepted on the strength of its first 4096 bytes. Reads accumulate until the file ends or the bound is exceeded, because a read that returns fewer bytes than it was asked for is permitted and is not evidence that the file ends there.
 
@@ -157,13 +155,13 @@ Which of the two names is covered depends on the caller, because a checkpoint re
 
 Reads that decide a length read to the end of the file. This covers the HMAC key as well as the checkpoint: a key is accepted only when reading to the end yields exactly the key length, so neither a longer file whose first read returns the expected number of bytes nor a valid key delivered in small reads is misjudged.
 
-One narrow exception is stated rather than left implicit. If the exclusive create succeeds but the immediately following inspection of its descriptor fails, no identity exists and the file is removed by name. That case rests on the cooperating-process boundary below.
+There is one narrow exception. If the exclusive create succeeds but the immediately following inspection of its descriptor fails, no identity exists and the file is removed by name. That case rests on the cooperating-process boundary below.
 
 It is the only removal of a store, key or checkpoint that is not identity-bound. It is not the only removal by name in the product: a failed initialisation removes its own staging directory, and a failed pointer write removes its own temporary file, each under a fresh unpredictable name it created. Those rest on the same boundary.
 
 Temporary files carry the same rules. Each is created exclusively under a fresh unpredictable name, so a file already occupying a temporary name is never adopted, truncated, renamed or removed.
 
-The rules above are the product's rules for a state file, not the receipt store's alone. The backend API key for an engine alias, the session record the supervisor writes for a running process, and the per-alias lock that serialises start, status and stop are held to them as well: a symbolic link at one of those names is refused rather than followed, a file that is not a regular file is refused without the product ever waiting on it, the mode is set through the descriptor the create returned, a read that decides a value reads to the end of the file within a declared bound, and a file the operation created is removed only while it is still that file. The directories holding them are covered too, and so is the path that reaches them. Every component of a declared state or sessions path is walked from the filesystem root through directory descriptors, and a symbolic link at any component is refused rather than followed. Checking the final name alone was not enough: the ancestors above it were resolved before that check ran, so a link at any of them put the whole state set on the far side of it while every check on the final name passed. Nothing above the declared path is trusted because it already exists.
+The rules above are the product's rules for a state file, not the receipt store's alone. The backend API key for an engine alias, the session record the supervisor writes for a running process, and the per-alias lock that serialises start, status and stop are held to them as well: a symbolic link at one of those names is refused rather than followed, a file that is not a regular file is refused without the product ever waiting on it, the mode is set through the descriptor the create returned, a read that decides a value reads to the end of the file within a declared bound, and a file the operation created is removed only while it is still that file. The directories holding them are covered too, and so is the path that reaches them. Every component of a declared state or sessions path is walked from the filesystem root through directory descriptors, and a symbolic link at any component is refused rather than followed. Nothing above the declared path is trusted because it already exists.
 
 A pathname is not authority over what it reaches. An environment variable, an operator's argument and the home anchor the operating system reports each select a spelling; none of them establishes that a link target substituted somewhere inside that spelling is one the product may write to. So no route converts a state path into its target before the walk, and the walk proves every component of whatever spelling it is given. A path the operator declares is used exactly as declared. The default path, used when the operator declares none, is assembled from spellings in the same way. A non-empty `XDG_STATE_HOME` is used without symbolic-link resolution, so a link at any component of it is refused by the walk rather than followed; the spelling is still normalised in the ordinary way, so a trailing separator or a `..` component is not preserved byte for byte. An empty `XDG_STATE_HOME` selects the home fallback, because taking an empty value as supplied would place state in a bare relative `plag-in` beneath the working directory. In the fallback, `.local`, `state` and `plag-in` are appended as literal components.
 
@@ -177,7 +175,7 @@ The store, its HMAC key and its checkpoint are selected together from one readin
 
 A gateway that is already serving follows the pointer. A store activated while it runs receives the next receipt it writes, with no restart and no requirement to stop the gateway before initialising. An append that has already begun completes against the store it resolved. Receipts written to the earlier store before activation stay in that store: they are reported by `plag-in status` under its path, and they are no longer served by request ID through the gateway, because the product reads the active store rather than falling back.
 
-What the product will write as a pointer is what it will accept when reading one, for a store set that does not change between the two. A pointer naming a store that does not exist is refused at the write, not written and then refused at the next read. The bound is temporal and is stated rather than claimed away: the existence check and the commit are two operations, so a store removed between them leaves a committed pointer that the next read refuses. That window sits outside the cooperating-process boundary above, in the same way as any other replacement of one of these names between a check and its use.
+What the product will write as a pointer is what it will accept when reading one, for a store set that does not change between the two. A pointer naming a store that does not exist is refused at the write, not written and then refused at the next read. The bound is temporal: the existence check and the commit are two operations, so a store removed between them leaves a committed pointer that the next read refuses. That window sits outside the cooperating-process boundary above, in the same way as any other replacement of one of these names between a check and its use.
 
 The guarantee is stated against cooperating PLAG IN processes. Two locks carry it, and they cover different operations. Initialisation and rollback of a current-schema store take the transaction lock. Construction of a store, whether the original store or a current-schema one, takes that store's own lock. A process that takes neither and replaces one of these pathnames between a check and its use is outside the threat model.
 
@@ -196,7 +194,7 @@ Where no receipt store exists, both checks and a lookup by request identifier cr
 
 ### 2.4 Local model admission
 
-Three axes are kept apart, and a refusal always names which one refused (D-021).
+Three axes are kept apart, and a refusal always names which one refused.
 
 **Availability** is whether the complete model bytes are held on this computer: `local_complete`, `local_incomplete` or `remote_only`. Names and sizes of Ollama models are read from manifests and file lengths, so listing them hashes no weight file. A GGUF file under `model_roots` is hashed whole when it is listed. A manifest declaring no local model layer is `remote_only`. A declared blob that is absent, escapes the store, or whose length disagrees with its manifest is `local_incomplete`. So is a manifest whose declared digest is not exactly `sha256:` followed by 64 lowercase hexadecimal characters: such a manifest cannot bind a complete identity even when a file matching its malformed name exists. One validator applies that syntax across the full inventory, the quick summary and manifest-bound path resolution. The three surfaces refuse it differently and deliberately. The full held-model inventory keeps the entry visible as `local_incomplete` with reason `manifest_digest_malformed`, because that inventory is what an operator reads to learn why an entry cannot be started. The quick summary and manifest-bound resolution return no entry at all, as they do for any other unusable manifest layer, because neither is a completeness report. Absent bytes are never reported as an unsupported model, and no entry is dropped from the inventory for being unstartable: it stays visible with the reason.
 
@@ -268,13 +266,13 @@ The target architecture has one client-facing PLAG IN listener and no private ba
 
 The MVP chat route remains text-only. Structured image, audio and video content is refused before native inference. The embedded adapter does not implement URL resolution, remote model loading or file retrieval from request content. Plain URL text inside an ordinary string remains text.
 
-The current Python implementation also contains a direct `llama-server` worker adapter. It is a transitional reference implementation. It does not satisfy the embedded target, because the engine is a second process with a loopback listener of its own. That listener has its own key.
+PLAG IN also contains a direct `llama-server` worker adapter. It does not satisfy the embedded target, because the engine is a second process with a loopback listener of its own. That listener has its own key.
 
-High-throughput inference systems are not part of the MVP route. A project called a server may still run locally, but local execution does not establish offline operation, absence of telemetry or a complete dependency identity. D-012 permits a later runtime only after its complete offline package, dependencies, network behaviour and effective settings pass the same identity, locality and receipt contract. PLAG IN does not route private inference to a supplier-hosted endpoint.
+High-throughput inference systems are not part of the MVP route. A project called a server may still run locally, but local execution does not establish offline operation, absence of telemetry or a complete dependency identity. PLAG IN does not route private inference to a supplier-hosted endpoint.
 
 ### 4.4 Runtime profile
 
-The private MVP uses one explicit starting profile:
+PLAG IN uses one explicit starting profile:
 
 | Setting | Initial value | Status |
 |---|---:|---|
@@ -332,19 +330,6 @@ The gateway must state separately:
 - user analytics;
 - stored conversation history;
 - harness-specific workflow code;
-- MCP tool execution;
 - Windows and macOS support;
-- marketing claims about privacy, speed or market demand;
 - any claim of universal model support: the truthful claim is that PLAG IN can attempt one bounded trial of a complete local GGUF through its registered libllama runtime and report the observed result;
 - a preferred vendor, model or harness: no route reads a client's name, user-agent or executable, no model is ranked by vendor or name, and no protocol is added because the model that implemented it belongs to that provider.
-
-## 7. Success condition
-
-The MVP proceeds beyond private trial only if it demonstrates all of the following:
-
-1. A held model is served through no more than three user commands after the binary is present.
-2. A missing model produces no more than three traceable options and no implicit network action.
-3. The locality report distinguishes configuration, enforcement and observation.
-4. A receipt associates each successful request identifier with an exact weight digest, and with the declared runtime state where the emitting adapter reports one, under a local HMAC. The runtime blocks are optional in the portable specification, and a receipt carrying none of them is still conforming at its level. It does not bind response content.
-5. The deterministic acceptance suite passes.
-6. The comparison against direct `llama-server` and llama-swap identifies a material operational advantage.

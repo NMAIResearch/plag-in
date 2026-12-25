@@ -1,16 +1,16 @@
 # Verification boundary
 
-Purpose: state what has and has not been established for PLAG IN `0.1.0a5`.
+What has and has not been established for PLAG IN `0.1.0a5`.
 
-The suite result is for `0.1.0a5`. The model matrix, the protocol and client results and the receipt recheck below were recorded for `0.1.0a2`, on 2026-08-29 or before. They have not been repeated since.
+The suite result and the runs of route A are for `0.1.0a5`. The model matrix, the protocol and client results and the check of the receipts were recorded for `0.1.0a2`, on 2026-08-29 or before. They have not been repeated since.
 
 ## Public source suite
 
-The declared suite passed 870 of 870 tests, N = 870, on 2026-12-23. For `0.1.0a2` it passed 791 of 791 on 2026-08-29.
+The suite passed 870 of 870 tests on 2026-12-23.
 
 It covers configuration validation, identity binding, path containment, compatibility derivation, bounded GGUF parsing, receipt integrity, receipt-store generations, API authentication, requests that bypass a proxy, the settings `llama-server` does not receive, stopping, the commands in the documents, body and generation bounds, setup controls, resource-policy paths, embedded-adapter fixtures and failure cleanup.
 
-Fixture engines and native doubles do not establish live model behaviour. A host-context pass is not a restricted-sandbox pass.
+It runs no model, no `llama-server` and no native library, and a stand-in replaces `systemd-run`. So it does not establish live model behaviour, and a pass on an ordinary system is not a pass in a restricted sandbox.
 
 ## Route A with a real engine
 
@@ -20,7 +20,7 @@ A proxy in six variables, `LLAMA_ARG_RPC` and two `config.ini` files with an `rp
 
 ## Local model matrix
 
-One outcome was recorded for each of 27 held manifest entries, N = 27:
+One outcome was recorded for each of 27 models held on one computer:
 
 | Outcome | Count |
 |---|---:|
@@ -56,22 +56,22 @@ Raw protocol success is not presented as success for an installed client.
 
 ## Receipt boundary
 
-The five live model receipt stores passed a retained chain recheck. The exact tested Qwen receipt carried its compatibility evidence block.
+The receipt stores of the five models passed the chain check.
 
 Receipts bind local model and runtime evidence under a local integrity mode. They do not bind response content and do not establish third-party authenticity. The request identifier associates a response and receipt inside the emitting system.
 
 ## Unassessed
 
 - Route A on a graphics card.
+- Route B with `0.1.0a5`.
 - Builds of `llama-server` other than 11370. That build reads `llama.cpp/config.ini` below `XDG_CONFIG_HOME` or `~/.config`, not the current folder. The system-wide files were tried with a stand-in only.
 - Prompts longer than one batch with the real native library. The slices have been tested with a stand-in that keeps its limit.
-- Original Phase 2 per-entry resource measurements. Repair-time measurements are recorded separately.
 - Runtime behaviour of the 20 refused models.
 - Effective GPU layer offload.
-- First-token latency and comparative performance.
-- Calibration of the provisional working-set formula.
-- Historical absence of provider contact or download during the live matrix.
-- Complete external non-overlap evidence for the original, superseded harness runs.
+- Speed and first-token latency, and any comparison of speed or memory use with `llama-server` alone or llama-swap.
+- Calibration of the provisional memory rule.
+- Memory limits above a container's root, which cannot be read from inside it.
+- Whether anything contacted a provider or downloaded something during the live matrix: no recording of the traffic was kept.
 - Odysseus application and HTTP-client integration.
 - Google GenAI protocol behaviour.
 - Antigravity behaviour through its undocumented custom-model structure.

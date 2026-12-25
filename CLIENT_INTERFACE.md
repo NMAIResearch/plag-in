@@ -1,6 +1,6 @@
 # PLAG IN client interface
 
-Purpose: let a UI, harness or application use PLAG IN through a stable protocol while keeping all workflow responsibility on the client side.
+How a UI, harness or application uses PLAG IN through a stable protocol, with all workflow responsibility on the client side.
 
 ## 1. Responsibility boundary
 
@@ -62,6 +62,8 @@ An endpoint is marked `tested` only when every authorised served alias reports t
 Both request protocols reach one generation path. Neither is ranked above the other in the capability document, the status document or the interactive menus, and neither reads the client's name, user-agent or executable to decide how a request is handled. Each publishes its exact implemented subset under `protocol_subsets` in the capability document, so a client learns what is supported without probing for it by failure.
 
 On Chat Completions the embedded route reads `max_completion_tokens` as `max_tokens`. It refuses `tools`, a `tool_choice` that asks for one, `response_format` other than text, a filled `stop`, any `n` but 1 and messages that hold `tool_calls` with a typed unsupported-capability error naming the field. Any other field outside `supported_fields` has no effect there. The `llama-server` route passes every field on unchanged. An assistant message with `tool_calls` may have `content` null or none, so a client can send it back with the tool's result. When `llama-server` refuses a request with a 4xx status, the client receives that status and the engine's reason under the type `backend_refused`.
+
+Apart from an assistant message with `tool_calls`, `content` is always one string, on both routes. A list of content parts is refused with a typed unsupported-capability error and status 501, even when it holds only text. A client sends the text as a string, or uses `/v1/responses`, whose message items take text parts.
 
 ### 3.1 Responses subset
 
@@ -168,7 +170,7 @@ A harness needing Anthropic Messages, Google GenAI or another protocol receives 
 
 Odysseus treats an unknown local host as an OpenAI-compatible endpoint, obtains model IDs from `/v1/models` and requests Chat Completions streaming. PLAG IN supplies the buffered server-sent event compatibility route without importing Odysseus code into the gateway.
 
-The first integration test supplies PLAG IN's base URL, local key and model alias to an Odysseus test configuration. Odysseus remains responsible for messages, tools, agent behaviour, memory and UI. No live Odysseus configuration changes are authorised by this specification.
+Odysseus remains responsible for messages, tools, agent behaviour, memory and UI. The route was tried with a stand-in client only, not with Odysseus itself.
 
 ## 11. Adapter rule
 
